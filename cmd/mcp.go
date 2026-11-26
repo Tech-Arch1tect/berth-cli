@@ -16,7 +16,7 @@ import (
 var mcpCmd = &cobra.Command{
 	Use:         "mcp",
 	Short:       "Run the stdio MCP server",
-	Long:        "Serve management tools over stdio using BERTH_SERVER_URL, BERTH_API_KEY and BERTH_INSECURE. Compose mutations preview changes unless yes is true. Cancelling a tool stops the local CLI process; remote operations may continue.",
+	Long:        "Serve management tools over stdio using BERTH_SERVER_URL, BERTH_API_KEY and BERTH_INSECURE. Compose and file writes preview changes unless yes is true. Cancelling a tool stops the local CLI process; remote operations may continue.",
 	Args:        cobra.NoArgs,
 	Annotations: mcpTransportMetadata(),
 	RunE:        runMCP,
@@ -50,7 +50,7 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 	server := mcp.NewServer(&mcp.Implementation{Name: "berth-cli", Version: Version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{},
-		Instructions: "Tools run isolated Berth CLI processes with a connection fixed when this server starts. Compose mutation tools preview by default and apply only when yes is true. stdout and stderr capture at most 1 MiB each of original output and redact the API key before encoding; binary output is base64. exit_code measures the local CLI process, not remote termination. Cancellation stops the local process and remote operations may continue.",
+		Instructions: "Tools run isolated Berth CLI processes with a connection fixed when this server starts. Compose and file write tools preview by default and apply only when yes is true. stdout and stderr capture at most 1 MiB each of original output and redact the API key before encoding; binary output is base64. exit_code measures the local CLI process, not remote termination. Cancellation stops the local process and remote operations may continue.",
 	})
 	if err := registerMCPTools(server, commands, executor, lifetime); err != nil {
 		return err

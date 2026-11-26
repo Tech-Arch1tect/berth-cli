@@ -29,7 +29,7 @@ Examples:
   berth-cli compose add-port -s 1 -n my-stack nginx 8080:80 --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeAddPort,
-	Annotations: mcpMetadata("compose-write", "service", "port-mapping"),
+	Annotations: mcpMetadata("confirm-write", "service", "port-mapping"),
 }
 
 var composeRemovePortCmd = &cobra.Command{
@@ -47,7 +47,7 @@ Examples:
   berth-cli compose remove-port -s 1 -n my-stack nginx 8080:80 --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeRemovePort,
-	Annotations: mcpMetadata("compose-write", "service", "port-mapping"),
+	Annotations: mcpMetadata("confirm-write", "service", "port-mapping"),
 }
 
 func init() {

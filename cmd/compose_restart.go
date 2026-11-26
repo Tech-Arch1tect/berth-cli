@@ -25,7 +25,7 @@ Examples:
   berth-cli compose set-restart -s 1 -n my-stack nginx on-failure --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeSetRestart,
-	Annotations: mcpMetadata("compose-write", "service", "policy"),
+	Annotations: mcpMetadata("confirm-write", "service", "policy"),
 }
 
 func init() {

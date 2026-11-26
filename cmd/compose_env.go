@@ -21,7 +21,7 @@ Examples:
   berth-cli compose set-env -s 1 -n my-stack nginx API_KEY=secret --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeSetEnv,
-	Annotations: mcpMetadata("compose-write", "service", "key-value"),
+	Annotations: mcpMetadata("confirm-write", "service", "key-value"),
 }
 
 var composeUnsetEnvCmd = &cobra.Command{
@@ -37,7 +37,7 @@ Examples:
   berth-cli compose unset-env -s 1 -n my-stack nginx DEBUG --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeUnsetEnv,
-	Annotations: mcpMetadata("compose-write", "service", "key"),
+	Annotations: mcpMetadata("confirm-write", "service", "key"),
 }
 
 func init() {

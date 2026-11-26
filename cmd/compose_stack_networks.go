@@ -30,7 +30,7 @@ Examples:
   berth-cli compose create-network -s 1 -n my-stack internal --yes`,
 	Args:        cobra.ExactArgs(1),
 	RunE:        runComposeCreateNetwork,
-	Annotations: mcpMetadata("compose-write", "network-name"),
+	Annotations: mcpMetadata("confirm-write", "network-name"),
 }
 
 var composeDeleteNetworkCmd = &cobra.Command{
@@ -48,7 +48,7 @@ Examples:
   berth-cli compose delete-network -s 1 -n my-stack unused-net --yes`,
 	Args:        cobra.ExactArgs(1),
 	RunE:        runComposeDeleteNetwork,
-	Annotations: mcpMetadata("compose-write", "network-name"),
+	Annotations: mcpMetadata("confirm-write", "network-name"),
 }
 
 func init() {

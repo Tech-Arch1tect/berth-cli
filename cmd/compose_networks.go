@@ -21,7 +21,7 @@ Examples:
   berth-cli compose add-network -s 1 -n my-stack nginx backend --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeAddNetwork,
-	Annotations: mcpMetadata("compose-write", "service", "network-name"),
+	Annotations: mcpMetadata("confirm-write", "service", "network-name"),
 }
 
 var composeRemoveNetworkCmd = &cobra.Command{
@@ -37,7 +37,7 @@ Examples:
   berth-cli compose remove-network -s 1 -n my-stack nginx frontend --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeRemoveNetwork,
-	Annotations: mcpMetadata("compose-write", "service", "network-name"),
+	Annotations: mcpMetadata("confirm-write", "service", "network-name"),
 }
 
 func init() {

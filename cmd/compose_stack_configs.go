@@ -27,7 +27,7 @@ Examples:
   berth-cli compose create-config -s 1 -n my-stack settings --file ./config.json --yes`,
 	Args:        cobra.ExactArgs(1),
 	RunE:        runComposeCreateConfig,
-	Annotations: mcpMetadata("compose-write", "config-name"),
+	Annotations: mcpMetadata("confirm-write", "config-name"),
 }
 
 var composeDeleteConfigCmd = &cobra.Command{
@@ -43,7 +43,7 @@ Examples:
   berth-cli compose delete-config -s 1 -n my-stack unused-config --yes`,
 	Args:        cobra.ExactArgs(1),
 	RunE:        runComposeDeleteConfig,
-	Annotations: mcpMetadata("compose-write", "config-name"),
+	Annotations: mcpMetadata("confirm-write", "config-name"),
 }
 
 func init() {

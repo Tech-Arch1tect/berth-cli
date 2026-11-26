@@ -25,7 +25,7 @@ Examples:
   berth-cli compose add-service -s 1 -n my-stack api myapp:latest --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeAddService,
-	Annotations: mcpMetadata("compose-write", "service-name", "image"),
+	Annotations: mcpMetadata("confirm-write", "service-name", "image"),
 }
 
 var composeRemoveServiceCmd = &cobra.Command{
@@ -43,7 +43,7 @@ Examples:
   berth-cli compose remove-service -s 1 -n my-stack old-service --yes`,
 	Args:        cobra.ExactArgs(1),
 	RunE:        runComposeRemoveService,
-	Annotations: mcpMetadata("compose-write", "service-name"),
+	Annotations: mcpMetadata("confirm-write", "service-name"),
 }
 
 var composeRenameServiceCmd = &cobra.Command{
@@ -61,7 +61,7 @@ Examples:
   berth-cli compose rename-service -s 1 -n my-stack web frontend --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeRenameService,
-	Annotations: mcpMetadata("compose-write", "old-name", "new-name"),
+	Annotations: mcpMetadata("confirm-write", "old-name", "new-name"),
 }
 
 func init() {

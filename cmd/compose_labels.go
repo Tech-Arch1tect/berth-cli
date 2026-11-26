@@ -21,7 +21,7 @@ Examples:
   berth-cli compose set-label -s 1 -n my-stack nginx deploy.commit=abc123 --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeSetLabel,
-	Annotations: mcpMetadata("compose-write", "service", "key-value"),
+	Annotations: mcpMetadata("confirm-write", "service", "key-value"),
 }
 
 var composeUnsetLabelCmd = &cobra.Command{
@@ -37,7 +37,7 @@ Examples:
   berth-cli compose unset-label -s 1 -n my-stack nginx old-label --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeUnsetLabel,
-	Annotations: mcpMetadata("compose-write", "service", "key"),
+	Annotations: mcpMetadata("confirm-write", "service", "key"),
 }
 
 func init() {

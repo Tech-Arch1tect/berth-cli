@@ -104,7 +104,7 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 	risk := command.Annotations["mcp-risk"]
 	switch risk {
 	case "read", "write":
-	case "compose-write":
+	case "confirm-write":
 		entry.preview = true
 	case "exec":
 		entry.exec = true
@@ -197,8 +197,8 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 	if flagError != nil {
 		return entry, flagError
 	}
-	if entry.preview && (len(path) < 2 || path[0] != "compose" || flags.Lookup("yes") == nil || flags.Lookup("yes").Value.Type() != "bool") {
-		return entry, fmt.Errorf("Compose mutation requires a boolean yes flag")
+	if entry.preview && (flags.Lookup("yes") == nil || flags.Lookup("yes").Value.Type() != "bool") {
+		return entry, fmt.Errorf("confirmed write requires a boolean yes flag")
 	}
 	if len(path) == 0 || command.Short == "" {
 		return entry, fmt.Errorf("missing command path or description")

@@ -31,7 +31,7 @@ Examples:
   berth-cli compose add-volume -s 1 -n my-stack nginx ./logs:/var/log/nginx --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeAddVolume,
-	Annotations: mcpMetadata("compose-write", "service", "volume-mount"),
+	Annotations: mcpMetadata("confirm-write", "service", "volume-mount"),
 }
 
 var composeRemoveVolumeCmd = &cobra.Command{
@@ -47,7 +47,7 @@ Examples:
   berth-cli compose remove-volume -s 1 -n my-stack nginx /var/log/nginx --yes`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runComposeRemoveVolume,
-	Annotations: mcpMetadata("compose-write", "service", "target-path"),
+	Annotations: mcpMetadata("confirm-write", "service", "target-path"),
 }
 
 func init() {

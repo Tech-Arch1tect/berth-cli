@@ -24,7 +24,7 @@ Examples:
   berth-cli compose set-command --yes -s 1 -n my-stack app -- python app.py`,
 	Args:        cobra.MinimumNArgs(1),
 	RunE:        runComposeSetCommand,
-	Annotations: mcpMetadata("compose-write", "service", "command..."),
+	Annotations: mcpMetadata("confirm-write", "service", "command..."),
 }
 
 var composeSetEntrypointCmd = &cobra.Command{
@@ -45,7 +45,7 @@ Examples:
   berth-cli compose set-entrypoint --yes -s 1 -n my-stack app -- /entrypoint.sh`,
 	Args:        cobra.MinimumNArgs(1),
 	RunE:        runComposeSetEntrypoint,
-	Annotations: mcpMetadata("compose-write", "service", "entrypoint..."),
+	Annotations: mcpMetadata("confirm-write", "service", "entrypoint..."),
 }
 
 func init() {
