@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 
 	"github.com/Tech-Arch1tect/berth-cli/pkg/client"
 	"github.com/Tech-Arch1tect/berth-cli/pkg/config"
 	"github.com/Tech-Arch1tect/berth-cli/pkg/output"
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var (
@@ -38,7 +42,20 @@ by the 'berth-cli completion' command.`,
 }
 
 func Execute() error {
-	return rootCmd.Execute()
+	err := rootCmd.Execute()
+	var apiErr *berth.GenericOpenAPIError
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(apiErr.Body(), &body) != nil || body.Error.Message == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, body.Error.Message)
 }
 
 func init() {

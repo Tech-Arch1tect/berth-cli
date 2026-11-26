@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"bufio"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -50,17 +48,6 @@ func patchCompose(c *client.Client, serverID int32, stackName string, changes *b
 	request := berth.NewUpdateComposeRequest(*changes)
 	request.SetPreview(preview)
 	resp, _, err := c.API.ComposeAPI.ApiV1ServersServeridStacksStacknameComposePatch(c.Ctx, serverID, stackName).UpdateComposeRequest(*request).Execute()
-	var apiErr *berth.GenericOpenAPIError
-	if errors.As(err, &apiErr) {
-		var body struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(apiErr.Body(), &body) == nil && body.Error.Message != "" {
-			return nil, fmt.Errorf("API error: %s", body.Error.Message)
-		}
-	}
 	if err != nil {
 		return nil, err
 	}
