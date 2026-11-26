@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeCreateSecretCmd = &cobra.Command{
@@ -96,22 +97,20 @@ func runComposeCreateSecret(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("secret '%s' already exists in stack", secretName)
 	}
 
-	secretConfig := map[string]any{}
+	secretConfig := berth.NewSecretConfig()
 	if file != "" {
-		secretConfig["file"] = file
+		secretConfig.SetFile(file)
 	}
 	if environment != "" {
-		secretConfig["environment"] = environment
+		secretConfig.SetEnvironment(environment)
 	}
 	if external {
-		secretConfig["external"] = true
+		secretConfig.SetExternal(true)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"secret_changes": map[string]any{
-			secretName: secretConfig,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetSecretChanges(map[string]*berth.SecretConfig{secretName: secretConfig})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 
@@ -145,11 +144,9 @@ func runComposeDeleteSecret(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("secret '%s' not found in stack", secretName)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"secret_changes": map[string]any{
-			secretName: nil,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetSecretChanges(map[string]*berth.SecretConfig{secretName: nil})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 

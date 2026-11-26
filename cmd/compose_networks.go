@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeAddNetworkCmd = &cobra.Command{
@@ -47,31 +49,33 @@ func init() {
 	addYesFlag(composeRemoveNetworkCmd)
 }
 
-func getServiceNetworks(services map[string]map[string]any, serviceName string) (map[string]any, error) {
+func getServiceNetworks(services map[string]map[string]any, serviceName string) (map[string]*berth.ServiceNetworkConfig, error) {
 	service, ok := services[serviceName]
 	if !ok {
 		return nil, serviceNotFoundError(services, serviceName)
 	}
-
+	result := make(map[string]*berth.ServiceNetworkConfig)
 	networksRaw, ok := service["networks"]
 	if !ok || networksRaw == nil {
-		return map[string]any{}, nil
+		return result, nil
 	}
-
 	networks, ok := networksRaw.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("invalid networks format")
 	}
-
-	result := make(map[string]any)
 	for name, cfg := range networks {
-		if cfg == nil {
-			result[name] = map[string]any{}
-		} else {
-			result[name] = cfg
+		network := berth.NewServiceNetworkConfig()
+		if cfg != nil {
+			encoded, err := json.Marshal(cfg)
+			if err != nil {
+				return nil, fmt.Errorf("invalid network %q: %w", name, err)
+			}
+			if err := json.Unmarshal(encoded, network); err != nil {
+				return nil, fmt.Errorf("invalid network %q: %w", name, err)
+			}
 		}
+		result[name] = network
 	}
-
 	return result, nil
 }
 
@@ -112,15 +116,11 @@ func runComposeAddNetwork(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("service '%s' is already in network '%s'", serviceName, networkName)
 	}
 
-	currentNetworks[networkName] = map[string]any{}
+	currentNetworks[networkName] = berth.NewServiceNetworkConfig()
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"networks": currentNetworks,
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetNetworks(currentNetworks)
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 
@@ -171,13 +171,9 @@ func runComposeRemoveNetwork(cmd *cobra.Command, args []string) error {
 
 	delete(currentNetworks, networkName)
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"networks": currentNetworks,
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetNetworks(currentNetworks)
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 

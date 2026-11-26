@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeAddServiceCmd = &cobra.Command{
@@ -109,18 +110,13 @@ func runComposeAddService(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("service '%s' already exists in stack", serviceName)
 	}
 
-	newService := map[string]any{
-		"image": image,
-	}
+	newService := berth.NewNewServiceConfig(image)
 	if restart != "" {
-		newService["restart"] = restart
+		newService.SetRestart(restart)
 	}
-
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"add_services": map[string]any{
-			serviceName: newService,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetAddServices(map[string]berth.NewServiceConfig{serviceName: *newService})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 
@@ -159,9 +155,9 @@ func runComposeRemoveService(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("cannot remove the last service from a stack")
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"delete_services": []string{serviceName},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetDeleteServices([]string{serviceName})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 
@@ -205,11 +201,9 @@ func runComposeRenameService(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("service '%s' already exists in stack", newName)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"rename_services": map[string]string{
-			oldName: newName,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetRenameServices(map[string]string{oldName: newName})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 

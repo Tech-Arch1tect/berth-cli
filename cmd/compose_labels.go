@@ -111,15 +111,9 @@ func runComposeUnsetLabel(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("label key cannot be empty")
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"labels": map[string]any{
-					key: nil,
-				},
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetLabels(map[string]*string{key: nil})
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 

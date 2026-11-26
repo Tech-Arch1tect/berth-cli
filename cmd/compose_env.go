@@ -111,15 +111,9 @@ func runComposeUnsetEnv(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("environment variable key cannot be empty")
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"environment": map[string]any{
-					key: nil,
-				},
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetEnvironment(map[string]*string{key: nil})
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 

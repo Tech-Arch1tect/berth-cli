@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeCreateConfigCmd = &cobra.Command{
@@ -96,22 +97,20 @@ func runComposeCreateConfig(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("config '%s' already exists in stack", configName)
 	}
 
-	cfgConfig := map[string]any{}
+	cfgConfig := berth.NewConfigConfig()
 	if file != "" {
-		cfgConfig["file"] = file
+		cfgConfig.SetFile(file)
 	}
 	if environment != "" {
-		cfgConfig["environment"] = environment
+		cfgConfig.SetEnvironment(environment)
 	}
 	if external {
-		cfgConfig["external"] = true
+		cfgConfig.SetExternal(true)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"config_changes": map[string]any{
-			configName: cfgConfig,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetConfigChanges(map[string]*berth.ConfigConfig{configName: cfgConfig})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 
@@ -145,11 +144,9 @@ func runComposeDeleteConfig(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("config '%s' not found in stack", configName)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"config_changes": map[string]any{
-			configName: nil,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetConfigChanges(map[string]*berth.ConfigConfig{configName: nil})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 

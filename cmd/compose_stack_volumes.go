@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeCreateVolumeCmd = &cobra.Command{
@@ -132,12 +133,12 @@ func runComposeCreateVolume(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("volume '%s' already exists in stack", volumeName)
 	}
 
-	volConfig := map[string]any{}
+	volConfig := berth.NewVolumeConfig()
 	if driver != "" {
-		volConfig["driver"] = driver
+		volConfig.SetDriver(driver)
 	}
 	if external {
-		volConfig["external"] = true
+		volConfig.SetExternal(true)
 	}
 
 	if len(driverOpts) > 0 {
@@ -145,14 +146,12 @@ func runComposeCreateVolume(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		volConfig["driver_opts"] = opts
+		volConfig.SetDriverOpts(opts)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"volume_changes": map[string]any{
-			volumeName: volConfig,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetVolumeChanges(map[string]*berth.VolumeConfig{volumeName: volConfig})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 
@@ -191,11 +190,9 @@ func runComposeDeleteVolume(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("volume '%s' is in use by services: %v\nRemove volume mounts from services first", volumeName, using)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"volume_changes": map[string]any{
-			volumeName: nil,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetVolumeChanges(map[string]*berth.VolumeConfig{volumeName: nil})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 

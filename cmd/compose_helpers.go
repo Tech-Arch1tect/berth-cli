@@ -2,11 +2,9 @@ package cmd
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -24,36 +22,55 @@ func serviceNotFoundError(services map[string]map[string]any, serviceName string
 	return fmt.Errorf("service '%s' not found in stack; available services: %s", serviceName, strings.Join(names, ", "))
 }
 
-func updateComposeWithConfirm(c *client.Client, serverID int32, stackName string, changes *berth.ComposeChanges, skipConfirm bool) error {
-	req := berth.NewUpdateComposeRequest(*changes)
-	req.SetPreview(true)
+func serviceChanges(serviceName string, changes berth.ServiceChanges) *berth.ComposeChanges {
+	compose := berth.NewComposeChanges()
+	compose.SetServiceChanges(map[string]berth.ServiceChanges{serviceName: changes})
+	return compose
+}
 
-	result, _, err := c.API.ComposeAPI.ApiV1ServersServeridStacksStacknameComposePatch(c.Ctx, serverID, stackName).
-		UpdateComposeRequest(*req).Execute()
+func updateComposeWithConfirm(c *client.Client, serverID int32, stackName string, changes *berth.ComposeChanges, skipConfirm bool) error {
+	result, err := patchCompose(c, serverID, stackName, changes, true)
 	if err != nil {
 		return fmt.Errorf("failed to preview changes: %w", err)
 	}
-
-	data := result.GetData()
-	if data.HasOriginalYaml() && data.HasModifiedYaml() {
-		displayDiff(data.GetOriginalYaml(), data.GetModifiedYaml())
+	if result.HasOriginalYaml() && result.HasModifiedYaml() {
+		displayDiff(result.GetOriginalYaml(), result.GetModifiedYaml())
 	}
-
-	if !skipConfirm {
-		if !confirmApply() {
-			fmt.Println("Cancelled.")
-			os.Exit(0)
-		}
+	if !skipConfirm && !confirmApply() {
+		fmt.Println("Cancelled.")
+		os.Exit(0)
 	}
-
-	req.SetPreview(false)
-	_, _, err = c.API.ComposeAPI.ApiV1ServersServeridStacksStacknameComposePatch(c.Ctx, serverID, stackName).
-		UpdateComposeRequest(*req).Execute()
-	if err != nil {
+	if _, err := patchCompose(c, serverID, stackName, changes, false); err != nil {
 		return fmt.Errorf("failed to apply changes: %w", err)
 	}
-
 	return nil
+}
+
+func patchCompose(c *client.Client, serverID int32, stackName string, changes *berth.ComposeChanges, preview bool) (*berth.UpdateComposeResponse, error) {
+	request := berth.NewUpdateComposeRequest(*changes)
+	request.SetPreview(preview)
+	resp, _, err := c.API.ComposeAPI.ApiV1ServersServeridStacksStacknameComposePatch(c.Ctx, serverID, stackName).UpdateComposeRequest(*request).Execute()
+	var apiErr *berth.GenericOpenAPIError
+	if errors.As(err, &apiErr) {
+		var body struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(apiErr.Body(), &body) == nil && body.Error.Message != "" {
+			return nil, fmt.Errorf("API error: %s", body.Error.Message)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !resp.Success {
+		if reason := resp.Error.Get(); reason != nil && reason.Message != "" {
+			return nil, fmt.Errorf("API error: %s", reason.Message)
+		}
+		return nil, fmt.Errorf("API returned success=false")
+	}
+	return &resp.Data, nil
 }
 
 const diffCellLimit = 4 << 20
@@ -129,91 +146,4 @@ func confirmApply() bool {
 	response, _ := reader.ReadString('\n')
 	response = strings.TrimSpace(response)
 	return response == "y" || response == "Y"
-}
-
-func updateComposeRaw(c *client.Client, serverID int32, stackName string, changes map[string]any, skipConfirm bool) error {
-
-	serverURL := c.API.GetConfig().Servers[0].URL
-
-	result, err := doComposeRawRequest(c, serverURL, serverID, stackName, changes, true)
-	if err != nil {
-		return fmt.Errorf("failed to preview changes: %w", err)
-	}
-
-	if result.OriginalYAML != "" && result.ModifiedYAML != "" {
-		displayDiff(result.OriginalYAML, result.ModifiedYAML)
-	}
-
-	if !skipConfirm {
-		if !confirmApply() {
-			fmt.Println("Cancelled.")
-			os.Exit(0)
-		}
-	}
-
-	_, err = doComposeRawRequest(c, serverURL, serverID, stackName, changes, false)
-	if err != nil {
-		return fmt.Errorf("failed to apply changes: %w", err)
-	}
-
-	return nil
-}
-
-type rawUpdateResult struct {
-	Success      bool   `json:"success"`
-	Message      string `json:"message,omitempty"`
-	OriginalYAML string `json:"original_yaml,omitempty"`
-	ModifiedYAML string `json:"modified_yaml,omitempty"`
-}
-
-func doComposeRawRequest(c *client.Client, serverURL string, serverID int32, stackName string, changes map[string]any, preview bool) (*rawUpdateResult, error) {
-	payload := map[string]any{
-		"changes": changes,
-		"preview": preview,
-	}
-
-	jsonData, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal payload: %w", err)
-	}
-
-	url := fmt.Sprintf("%s/api/v1/servers/%d/stacks/%s/compose", serverURL, serverID, stackName)
-
-	req, err := http.NewRequestWithContext(c.Ctx, "PATCH", url, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	if token := c.Ctx.Value(berth.ContextAccessToken); token != nil {
-		req.Header.Set("Authorization", "Bearer "+token.(string))
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.API.GetConfig().HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		var errResp map[string]any
-		if json.Unmarshal(body, &errResp) == nil {
-			if msg, ok := errResp["error"].(string); ok {
-				return nil, fmt.Errorf("API error: %s", msg)
-			}
-		}
-		return nil, fmt.Errorf("request failed: %s - %s", resp.Status, string(body))
-	}
-
-	var result rawUpdateResult
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	return &result, nil
 }

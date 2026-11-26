@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeCreateNetworkCmd = &cobra.Command{
@@ -115,40 +116,38 @@ func runComposeCreateNetwork(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("network '%s' already exists in stack", networkName)
 	}
 
-	netConfig := map[string]any{}
+	netConfig := berth.NewNetworkConfig()
 	if driver != "" {
-		netConfig["driver"] = driver
+		netConfig.SetDriver(driver)
 	}
 	if external {
-		netConfig["external"] = true
+		netConfig.SetExternal(true)
 	}
 
 	if subnet != "" || gateway != "" || ipRange != "" || ipamDriver != "" {
-		ipamConfig := map[string]any{}
+		ipamConfig := berth.NewIpamConfig()
 		if ipamDriver != "" {
-			ipamConfig["driver"] = ipamDriver
+			ipamConfig.SetDriver(ipamDriver)
 		}
 		if subnet != "" || gateway != "" || ipRange != "" {
-			pool := map[string]any{}
+			pool := berth.NewIpamPool()
 			if subnet != "" {
-				pool["subnet"] = subnet
+				pool.SetSubnet(subnet)
 			}
 			if gateway != "" {
-				pool["gateway"] = gateway
+				pool.SetGateway(gateway)
 			}
 			if ipRange != "" {
-				pool["ip_range"] = ipRange
+				pool.SetIpRange(ipRange)
 			}
-			ipamConfig["config"] = []map[string]any{pool}
+			ipamConfig.SetConfig([]berth.IpamPool{*pool})
 		}
-		netConfig["ipam"] = ipamConfig
+		netConfig.SetIpam(*ipamConfig)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"network_changes": map[string]any{
-			networkName: netConfig,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetNetworkChanges(map[string]*berth.NetworkConfig{networkName: netConfig})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 
@@ -191,11 +190,9 @@ func runComposeDeleteNetwork(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("network '%s' is in use by services: %v\nRemove services from the network first", networkName, using)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"network_changes": map[string]any{
-			networkName: nil,
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewComposeChanges()
+	changes.SetNetworkChanges(map[string]*berth.NetworkConfig{networkName: nil})
+	if err := updateComposeWithConfirm(c, serverID, stackName, changes, skipConfirm); err != nil {
 		return err
 	}
 

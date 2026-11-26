@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeAddPortCmd = &cobra.Command{
@@ -57,124 +58,92 @@ func init() {
 	addYesFlag(composeRemovePortCmd)
 }
 
-type portMapping struct {
-	HostIP    string
-	Published string
-	Target    string
-	Protocol  string
-}
-
-func parsePortMapping(s string) (*portMapping, error) {
-	pm := &portMapping{Protocol: "tcp"}
-
+func parsePortMapping(s string) (berth.PortMapping, error) {
+	protocol := "tcp"
 	if idx := strings.LastIndex(s, "/"); idx != -1 {
-		pm.Protocol = s[idx+1:]
+		protocol = s[idx+1:]
 		s = s[:idx]
 	}
-
+	var port berth.PortMapping
 	parts := strings.Split(s, ":")
 	switch len(parts) {
 	case 2:
-		pm.Published = parts[0]
-		pm.Target = parts[1]
+		port.SetPublished(parts[0])
+		port.Target = parts[1]
 	case 3:
-		pm.HostIP = parts[0]
-		pm.Published = parts[1]
-		pm.Target = parts[2]
+		port.SetHostIp(parts[0])
+		port.SetPublished(parts[1])
+		port.Target = parts[2]
 	default:
-		return nil, fmt.Errorf("invalid port format: %s (expected [host_ip:]published:target[/protocol])", s)
+		return port, fmt.Errorf("invalid port format: %s (expected [host_ip:]published:target[/protocol])", s)
 	}
-
-	return pm, nil
+	if protocol != "" && protocol != "tcp" {
+		port.SetProtocol(protocol)
+	}
+	return port, nil
 }
 
-func portToMap(pm *portMapping) map[string]any {
-	m := map[string]any{
-		"target":    pm.Target,
-		"published": pm.Published,
-	}
-	if pm.HostIP != "" {
-		m["host_ip"] = pm.HostIP
-	}
-	if pm.Protocol != "" && pm.Protocol != "tcp" {
-		m["protocol"] = pm.Protocol
-	}
-	return m
+func portsMatch(a, b berth.PortMapping) bool {
+	return a.Target == b.Target && a.GetPublished() == b.GetPublished()
 }
 
-func getTargetPort(m map[string]any) string {
-	switch v := m["target"].(type) {
+func composeString(value any) string {
+	switch v := value.(type) {
 	case string:
 		return v
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64)
-	case int:
-		return strconv.Itoa(v)
 	default:
 		return ""
 	}
 }
 
-func portsMatch(a, b map[string]any) bool {
-	aTarget := getTargetPort(a)
-	bTarget := getTargetPort(b)
-
-	aPublished, _ := a["published"].(string)
-	bPublished, _ := b["published"].(string)
-
-	return aTarget == bTarget && aPublished == bPublished
-}
-
-func normalizePortEntry(p any) (map[string]any, error) {
+func normalizePortEntry(p any) (berth.PortMapping, error) {
 	switch v := p.(type) {
 	case map[string]any:
-		return v, nil
-	case string:
-		pm, err := parsePortMapping(v)
-		if err != nil {
-			return nil, err
+		port := berth.PortMapping{Target: composeString(v["target"])}
+		if published, ok := v["published"]; ok {
+			port.SetPublished(composeString(published))
 		}
-		return portToMap(pm), nil
+		if hostIP, ok := v["host_ip"].(string); ok {
+			port.SetHostIp(hostIP)
+		}
+		if protocol, ok := v["protocol"].(string); ok {
+			port.SetProtocol(protocol)
+		}
+		return port, nil
+	case string:
+		return parsePortMapping(v)
 	case float64:
-		return map[string]any{
-			"target":    strconv.FormatFloat(v, 'f', -1, 64),
-			"published": "",
-		}, nil
-	case int:
-		return map[string]any{
-			"target":    strconv.Itoa(v),
-			"published": "",
-		}, nil
+		port := berth.PortMapping{Target: strconv.FormatFloat(v, 'f', -1, 64)}
+		port.SetPublished("")
+		return port, nil
 	default:
-		return nil, fmt.Errorf("unsupported port format: %T", p)
+		return berth.PortMapping{}, fmt.Errorf("unsupported port format: %T", p)
 	}
 }
 
-func getCurrentPorts(services map[string]map[string]any, serviceName string) ([]map[string]any, error) {
+func getCurrentPorts(services map[string]map[string]any, serviceName string) ([]berth.PortMapping, error) {
 	service, ok := services[serviceName]
 	if !ok {
 		return nil, serviceNotFoundError(services, serviceName)
 	}
-
+	ports := []berth.PortMapping{}
 	portsRaw, ok := service["ports"]
 	if !ok || portsRaw == nil {
-		return []map[string]any{}, nil
+		return ports, nil
 	}
-
 	portsSlice, ok := portsRaw.([]any)
 	if !ok {
 		return nil, fmt.Errorf("invalid ports format")
 	}
-
-	var ports []map[string]any
 	for _, p := range portsSlice {
-		normalized, err := normalizePortEntry(p)
+		port, err := normalizePortEntry(p)
 		if err != nil {
 			return nil, fmt.Errorf("invalid port entry: %v", err)
 		}
-		ports = append(ports, normalized)
+		ports = append(ports, port)
 	}
-
 	return ports, nil
 }
 
@@ -211,22 +180,15 @@ func runComposeAddPort(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	newPortMap := portToMap(newPort)
 	for _, p := range currentPorts {
-		if portsMatch(p, newPortMap) {
+		if portsMatch(p, newPort) {
 			return fmt.Errorf("port mapping %s already exists", portStr)
 		}
 	}
 
-	currentPorts = append(currentPorts, newPortMap)
-
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"ports": currentPorts,
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetPorts(append(currentPorts, newPort))
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 
@@ -267,11 +229,10 @@ func runComposeRemovePort(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	targetPortMap := portToMap(targetPort)
-	newPorts := make([]map[string]any, 0)
+	newPorts := []berth.PortMapping{}
 	found := false
 	for _, p := range currentPorts {
-		if portsMatch(p, targetPortMap) {
+		if portsMatch(p, targetPort) {
 			found = true
 			continue
 		}
@@ -282,13 +243,9 @@ func runComposeRemovePort(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("port mapping %s not found", portStr)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"ports": newPorts,
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetPorts(newPorts)
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 

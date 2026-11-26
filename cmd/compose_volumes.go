@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeAddVolumeCmd = &cobra.Command{
@@ -57,100 +58,65 @@ func init() {
 	addYesFlag(composeRemoveVolumeCmd)
 }
 
-type volumeMount struct {
-	Type     string
-	Source   string
-	Target   string
-	ReadOnly bool
-}
-
-func parseVolumeMount(s string) (*volumeMount, error) {
-	vm := &volumeMount{}
-
+func parseVolumeMount(s string) (berth.VolumeMount2, error) {
+	var volume berth.VolumeMount2
 	parts := strings.Split(s, ":")
 	switch len(parts) {
 	case 2:
-		vm.Source = parts[0]
-		vm.Target = parts[1]
+		volume.Source, volume.Target = parts[0], parts[1]
 	case 3:
-		vm.Source = parts[0]
-		vm.Target = parts[1]
-		if parts[2] == "ro" {
-			vm.ReadOnly = true
-		} else {
-			return nil, fmt.Errorf("invalid volume option: %s (expected 'ro')", parts[2])
+		volume.Source, volume.Target = parts[0], parts[1]
+		if parts[2] != "ro" {
+			return volume, fmt.Errorf("invalid volume option: %s (expected 'ro')", parts[2])
 		}
+		volume.SetReadOnly(true)
 	default:
-		return nil, fmt.Errorf("invalid volume format: %s (expected source:target[:ro])", s)
+		return volume, fmt.Errorf("invalid volume format: %s (expected source:target[:ro])", s)
 	}
-
-	if strings.HasPrefix(vm.Source, "./") || strings.HasPrefix(vm.Source, "/") || strings.HasPrefix(vm.Source, "../") {
-		vm.Type = "bind"
-	} else {
-		vm.Type = "volume"
+	volume.Type = "volume"
+	if strings.HasPrefix(volume.Source, "./") || strings.HasPrefix(volume.Source, "/") || strings.HasPrefix(volume.Source, "../") {
+		volume.Type = "bind"
 	}
-
-	return vm, nil
+	return volume, nil
 }
 
-func volumeToMap(vm *volumeMount) map[string]any {
-	m := map[string]any{
-		"type":   vm.Type,
-		"source": vm.Source,
-		"target": vm.Target,
-	}
-	if vm.ReadOnly {
-		m["read_only"] = true
-	}
-	return m
-}
-
-func normalizeVolumeEntry(v any) (map[string]any, error) {
+func normalizeVolumeEntry(v any) (berth.VolumeMount2, error) {
 	switch val := v.(type) {
 	case map[string]any:
-		return val, nil
-	case string:
-		vm, err := parseVolumeMount(val)
-		if err != nil {
-			return nil, err
+		volume := berth.VolumeMount2{Type: composeString(val["type"]), Source: composeString(val["source"]), Target: composeString(val["target"])}
+		if readOnly, ok := val["read_only"].(bool); ok && readOnly {
+			volume.SetReadOnly(true)
 		}
-		return volumeToMap(vm), nil
+		return volume, nil
+	case string:
+		return parseVolumeMount(val)
 	default:
-		return nil, fmt.Errorf("unsupported volume format: %T", v)
+		return berth.VolumeMount2{}, fmt.Errorf("unsupported volume format: %T", v)
 	}
 }
 
-func getCurrentVolumes(services map[string]map[string]any, serviceName string) ([]map[string]any, error) {
+func getCurrentVolumes(services map[string]map[string]any, serviceName string) ([]berth.VolumeMount2, error) {
 	service, ok := services[serviceName]
 	if !ok {
 		return nil, fmt.Errorf("service '%s' not found", serviceName)
 	}
-
+	volumes := []berth.VolumeMount2{}
 	volumesRaw, ok := service["volumes"]
 	if !ok || volumesRaw == nil {
-		return []map[string]any{}, nil
+		return volumes, nil
 	}
-
 	volumesSlice, ok := volumesRaw.([]any)
 	if !ok {
 		return nil, fmt.Errorf("invalid volumes format")
 	}
-
-	var volumes []map[string]any
 	for _, v := range volumesSlice {
-		normalized, err := normalizeVolumeEntry(v)
+		volume, err := normalizeVolumeEntry(v)
 		if err != nil {
 			return nil, fmt.Errorf("invalid volume entry: %v", err)
 		}
-		volumes = append(volumes, normalized)
+		volumes = append(volumes, volume)
 	}
-
 	return volumes, nil
-}
-
-func getVolumeTarget(m map[string]any) string {
-	target, _ := m["target"].(string)
-	return target
 }
 
 func runComposeAddVolume(cmd *cobra.Command, args []string) error {
@@ -187,20 +153,14 @@ func runComposeAddVolume(cmd *cobra.Command, args []string) error {
 	}
 
 	for _, v := range currentVolumes {
-		if getVolumeTarget(v) == newVolume.Target {
+		if v.Target == newVolume.Target {
 			return fmt.Errorf("volume mount to '%s' already exists", newVolume.Target)
 		}
 	}
 
-	currentVolumes = append(currentVolumes, volumeToMap(newVolume))
-
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"volumes": currentVolumes,
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetVolumes(append(currentVolumes, newVolume))
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 
@@ -236,10 +196,10 @@ func runComposeRemoveVolume(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	newVolumes := make([]map[string]any, 0)
+	newVolumes := []berth.VolumeMount2{}
 	found := false
 	for _, v := range currentVolumes {
-		if getVolumeTarget(v) == targetPath {
+		if v.Target == targetPath {
 			found = true
 			continue
 		}
@@ -250,13 +210,9 @@ func runComposeRemoveVolume(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("volume mount to '%s' not found", targetPath)
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"volumes": newVolumes,
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetVolumes(newVolumes)
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 

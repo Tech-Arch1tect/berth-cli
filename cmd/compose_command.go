@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
 var composeSetCommandCmd = &cobra.Command{
@@ -79,15 +80,9 @@ func runComposeSetCommand(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("command cannot be empty. Use -- to separate command arguments")
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"command": map[string]any{
-					"values": command,
-				},
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetCommand(*berth.NewCommandConfig(command))
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 
@@ -119,15 +114,9 @@ func runComposeSetEntrypoint(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("entrypoint cannot be empty. Use -- to separate entrypoint arguments")
 	}
 
-	if err := updateComposeRaw(c, serverID, stackName, map[string]any{
-		"service_changes": map[string]any{
-			serviceName: map[string]any{
-				"entrypoint": map[string]any{
-					"values": entrypoint,
-				},
-			},
-		},
-	}, skipConfirm); err != nil {
+	changes := berth.NewServiceChanges()
+	changes.SetEntrypoint(*berth.NewCommandConfig(entrypoint))
+	if err := updateComposeWithConfirm(c, serverID, stackName, serviceChanges(serviceName, *changes), skipConfirm); err != nil {
 		return err
 	}
 
