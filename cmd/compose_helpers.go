@@ -56,50 +56,71 @@ func updateComposeWithConfirm(c *client.Client, serverID int32, stackName string
 	return nil
 }
 
+const diffCellLimit = 4 << 20
+
 func displayDiff(original, modified string) {
-	origLines := strings.Split(strings.TrimSpace(original), "\n")
-	modLines := strings.Split(strings.TrimSpace(modified), "\n")
-
-	origSet := make(map[string]bool)
-	modSet := make(map[string]bool)
-	for _, line := range origLines {
-		origSet[line] = true
-	}
-	for _, line := range modLines {
-		modSet[line] = true
-	}
-
 	fmt.Println()
-
-	hasChanges := false
-	for i := 0; i < len(origLines) || i < len(modLines); i++ {
-		origLine, modLine := "", ""
-		if i < len(origLines) {
-			origLine = origLines[i]
-		}
-		if i < len(modLines) {
-			modLine = modLines[i]
-		}
-
-		if origLine == modLine {
-			continue
-		}
-
-		if origLine != "" && !modSet[origLine] {
-			fmt.Printf("- %s\n", origLine)
-			hasChanges = true
-		}
-
-		if modLine != "" && !origSet[modLine] {
-			fmt.Printf("+ %s\n", modLine)
-			hasChanges = true
-		}
+	changes := lineDiff(original, modified)
+	for _, line := range changes {
+		fmt.Println(line)
 	}
-
-	if !hasChanges {
+	if len(changes) == 0 {
 		fmt.Println("No changes detected.")
 	}
 	fmt.Println()
+}
+
+func diffLines(text string) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+func lineDiff(original, modified string) []string {
+	before, after := diffLines(original), diffLines(modified)
+	for len(before) > 0 && len(after) > 0 && before[0] == after[0] {
+		before, after = before[1:], after[1:]
+	}
+	for len(before) > 0 && len(after) > 0 && before[len(before)-1] == after[len(after)-1] {
+		before, after = before[:len(before)-1], after[:len(after)-1]
+	}
+	var changes []string
+	if len(before)*len(after) > diffCellLimit {
+		for _, line := range before {
+			changes = append(changes, "- "+line)
+		}
+		for _, line := range after {
+			changes = append(changes, "+ "+line)
+		}
+		return changes
+	}
+	width := len(after) + 1
+	common := make([]int, (len(before)+1)*width)
+	for i := len(before) - 1; i >= 0; i-- {
+		for j := len(after) - 1; j >= 0; j-- {
+			if before[i] == after[j] {
+				common[i*width+j] = common[(i+1)*width+j+1] + 1
+			} else {
+				common[i*width+j] = max(common[(i+1)*width+j], common[i*width+j+1])
+			}
+		}
+	}
+	i, j := 0, 0
+	for i < len(before) || j < len(after) {
+		switch {
+		case i < len(before) && j < len(after) && before[i] == after[j]:
+			i, j = i+1, j+1
+		case j == len(after) || (i < len(before) && common[(i+1)*width+j] >= common[i*width+j+1]):
+			changes = append(changes, "- "+before[i])
+			i++
+		default:
+			changes = append(changes, "+ "+after[j])
+			j++
+		}
+	}
+	return changes
 }
 
 func confirmApply() bool {
