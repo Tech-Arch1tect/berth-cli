@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -19,17 +22,18 @@ const mcpOutputLimit = 1 << 20
 var mcpRedacted = []byte("[redacted]")
 
 type mcpOutput struct {
-	Text      string `json:"text" jsonschema:"Captured CLI bytes, represented as UTF-8 text or base64 according to encoding."`
-	Encoding  string `json:"encoding" jsonschema:"utf-8 for valid UTF-8 bytes; base64 otherwise."`
-	Truncated bool   `json:"truncated" jsonschema:"True when captured output was clipped to the 1 MiB limit."`
+	Text      string `json:"text"`
+	Encoding  string `json:"encoding"`
+	Truncated bool   `json:"truncated"`
 }
 
 type mcpExecutionResult struct {
 	Stdout      mcpOutput `json:"stdout"`
+	Data        any       `json:"data,omitempty"`
 	Stderr      mcpOutput `json:"stderr"`
-	ExitCode    *int      `json:"exit_code" jsonschema:"Measured local CLI exit code, or null when the process did not exit normally. This does not confirm remote termination."`
-	PreviewOnly bool      `json:"preview_only" jsonschema:"True when a Compose mutation was requested without yes=true."`
-	Cancelled   bool      `json:"cancelled" jsonschema:"True when local execution observed context cancellation. Remote operations may continue."`
+	ExitCode    *int      `json:"exit_code"`
+	PreviewOnly bool      `json:"preview_only"`
+	Cancelled   bool      `json:"cancelled"`
 }
 
 type mcpExecutor struct {
@@ -82,6 +86,10 @@ func (e *mcpExecutor) execute(ctx context.Context, command mcpCommand, input map
 	child.Stderr = &stderr
 	err = child.Run()
 	result.Stdout = stdout.output()
+	if data, ok := mcpJSON(result.Stdout); ok {
+		result.Data = data
+		result.Stdout.Text = ""
+	}
 	result.Stderr = stderr.output()
 	result.Cancelled = ctx.Err() != nil
 	if child.ProcessState != nil && child.ProcessState.Exited() {
@@ -102,6 +110,22 @@ func (e *mcpExecutor) redact(text string) string {
 		return text
 	}
 	return strings.ReplaceAll(text, string(e.key), string(mcpRedacted))
+}
+
+func mcpJSON(output mcpOutput) (any, bool) {
+	if output.Truncated || output.Encoding != "utf-8" {
+		return nil, false
+	}
+	decoder := json.NewDecoder(strings.NewReader(output.Text))
+	decoder.UseNumber()
+	var data any
+	if decoder.Decode(&data) != nil || data == nil {
+		return nil, false
+	}
+	if !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return nil, false
+	}
+	return data, true
 }
 
 type mcpCapture struct {

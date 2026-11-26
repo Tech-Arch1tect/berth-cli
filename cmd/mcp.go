@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -64,7 +65,7 @@ func registerMCPTools(server *mcp.Server, commands []mcpCommand, executor *mcpEx
 		}
 	}()
 	for _, command := range commands {
-		mcp.AddTool(server, command.tool, func(ctx context.Context, _ *mcp.CallToolRequest, input map[string]any) (*mcp.CallToolResult, mcpExecutionResult, error) {
+		mcp.AddTool(server, command.tool, func(ctx context.Context, _ *mcp.CallToolRequest, input map[string]any) (*mcp.CallToolResult, any, error) {
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			stop := context.AfterFunc(lifetime, cancel)
@@ -73,13 +74,17 @@ func registerMCPTools(server *mcp.Server, commands []mcpCommand, executor *mcpEx
 				cancel()
 			}
 			output, err := executor.execute(ctx, command, input)
+			encoded, encodeErr := json.Marshal(output)
+			if encodeErr != nil {
+				return nil, nil, encodeErr
+			}
 			if err != nil {
 				return &mcp.CallToolResult{
 					IsError: true,
 					Content: []mcp.Content{&mcp.TextContent{Text: executor.redact(err.Error())}},
-				}, output, nil
+				}, json.RawMessage(encoded), nil
 			}
-			return nil, output, nil
+			return nil, json.RawMessage(encoded), nil
 		})
 	}
 	return nil
