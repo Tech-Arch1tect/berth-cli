@@ -59,7 +59,7 @@ func init() {
 
 	addYesFlag(composeCreateVolumeCmd)
 	composeCreateVolumeCmd.Flags().String("driver", "", "Volume driver (e.g., local, nfs)")
-	composeCreateVolumeCmd.Flags().StringArray("driver-opt", nil, "Driver options (can be specified multiple times: --driver-opt key=value)")
+	composeCreateVolumeCmd.Flags().StringArray("driver-opt", nil, "Driver option as key=value; repeat for several options")
 	composeCreateVolumeCmd.Flags().Bool("external", false, "Mark as external volume")
 
 	addYesFlag(composeDeleteVolumeCmd)

@@ -28,6 +28,7 @@ func init() {
 	logsCmd.Flags().String("since", "", "Request logs since an RFC3339 timestamp or positive Go duration")
 	logsCmd.Flags().Bool("timestamps", true, "Request timestamps and include them in text output")
 	logsCmd.Flags().StringP("output", "o", "text", "Output format: text, json")
+	logsCmd.Flags().SetAnnotation("output", mcpVisibleAnnotation, []string{"true"})
 }
 
 func runLogs(cmd *cobra.Command, args []string) error {

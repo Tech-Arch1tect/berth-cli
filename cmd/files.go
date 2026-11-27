@@ -30,7 +30,7 @@ var filesListCmd = &cobra.Command{
 	Long:        "List one level of a directory inside the stack, relative to the stack directory. Omit the path for the stack directory itself.",
 	Args:        cobra.RangeArgs(0, 1),
 	RunE:        runFilesList,
-	Annotations: mcpMetadata("read", "path?"),
+	Annotations: mcpMetadata("read", "path?|Directory relative to the stack directory; omit it for the stack directory itself"),
 }
 
 var filesReadCmd = &cobra.Command{
@@ -48,10 +48,10 @@ var filesWriteCmd = &cobra.Command{
 	Use:   "write <path>",
 	Short: "Write a stack file",
 	Long: `Create or overwrite a file inside the stack, relative to the stack directory.
-The content comes from --content, or from standard input when --content is
+The content comes from the content option, or from standard input when it is
 omitted. The current content is compared with the new content and the
 difference is shown before anything is written; files over 10 MB are compared
-by size. Writes apply only after confirmation or with --yes.
+by size. Writes apply only after confirmation.
 
 Examples:
   berth-cli files write -s 1 -n my-stack .env --content "API_URL=https://example.com"
@@ -67,9 +67,8 @@ var filesUploadCmd = &cobra.Command{
 	Short: "Upload a local file into a stack",
 	Long: `Upload a local file to a path inside the stack, relative to the stack
 directory, through the same upload endpoint as the web interface, so the
-agent's upload size limit applies. Use - as the local path to read standard
-input. The upload is described before anything is sent and applies only after
-confirmation or with --yes.
+agent's upload size limit applies. The upload is described before anything is
+sent and applies only after confirmation.
 
 Through MCP the local path is read by the MCP server, never by the tool
 caller. Every upload must be approved by the user in the MCP client, or the
@@ -77,6 +76,7 @@ file must lie inside BERTH_MCP_UPLOAD_DIR.
 
 Examples:
   berth-cli files upload -s 1 -n my-stack ./backup.tar.gz data/backup.tar.gz
+  # - reads standard input
   berth-cli files upload -s 1 -n my-stack - data/dump.sql --yes < dump.sql`,
 	Args:        cobra.ExactArgs(2),
 	RunE:        runFilesUpload,

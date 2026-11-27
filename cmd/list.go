@@ -29,7 +29,7 @@ var listStacksCmd = &cobra.Command{
 	Short: "List and search stacks",
 	Long: `List stacks on a selected server or all accessible servers.
 
-Use --server-id or --all. Search matches stack name, server name, Compose
+Choose one server by its ID, or all accessible servers. Search matches stack name, server name, Compose
 filename and path without reading configuration contents. Health filtering
 uses the API's aggregate stack health flag.
 
@@ -44,7 +44,7 @@ func init() {
 	rootCmd.AddCommand(listCmd)
 	listCmd.AddCommand(listServersCmd)
 	listCmd.AddCommand(listStacksCmd)
-	listStacksCmd.Flags().StringP("server-id", "s", "", "Server ID (required unless --all is set)")
+	listStacksCmd.Flags().StringP("server-id", "s", "", "Server ID (required unless all servers are searched)")
 	listStacksCmd.Flags().Bool("all", false, "Search all accessible servers")
 	listStacksCmd.Flags().String("search", "", "Case-insensitive search of stack name, server name, Compose filename and path")
 	listStacksCmd.Flags().String("health", "all", "Filter by stack health: all, healthy, unhealthy")

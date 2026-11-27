@@ -10,12 +10,11 @@ import (
 var composeSetCommandCmd = &cobra.Command{
 	Use:   "set-command <service> -- <command...>",
 	Short: "Set the command for a service",
-	Long: `Set the command for a service in a Docker Compose stack.
-
-Use -- to separate the command arguments. All flags must come BEFORE --.
+	Long: `Set the command for a service in a Docker Compose stack. The command is
+the program and its arguments, kept as separate words; no shell is added.
 
 Examples:
-  # Set command
+  # Flags go before --, which separates the command
   berth-cli compose set-command -s 1 -n my-stack app -- npm run start
 
   # Set command with multiple arguments
@@ -31,12 +30,11 @@ Examples:
 var composeSetEntrypointCmd = &cobra.Command{
 	Use:   "set-entrypoint <service> -- <entrypoint...>",
 	Short: "Set the entrypoint for a service",
-	Long: `Set the entrypoint for a service in a Docker Compose stack.
-
-Use -- to separate the entrypoint arguments. All flags must come BEFORE --.
+	Long: `Set the entrypoint for a service in a Docker Compose stack. The entrypoint
+is the program and its arguments, kept as separate words; no shell is added.
 
 Examples:
-  # Set entrypoint
+  # Flags go before --, which separates the entrypoint
   berth-cli compose set-entrypoint -s 1 -n my-stack app -- /docker-entrypoint.sh
 
   # Set entrypoint with arguments

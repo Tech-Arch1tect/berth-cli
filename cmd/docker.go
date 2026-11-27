@@ -58,9 +58,10 @@ func init() {
 		&cobra.Command{
 			Use:   "up",
 			Short: "Start a stack or specific services",
-			Long: `Start a Docker stack using 'docker compose up -d'.
+			Long: `Start a Docker stack with docker compose up, detached, creating containers
+where needed.
 
-Use --services to target specific services, or omit to start the entire stack.
+Name services to start only those; otherwise the entire stack starts.
 
 Examples:
   # Start the entire stack
@@ -82,7 +83,7 @@ Examples:
 			Short: "Stop and remove a stack or specific services",
 			Long: `Stop and remove containers, networks, and resources for a Docker stack using 'docker compose down'.
 
-Use --services to target specific services, or omit to tear down the entire stack.
+Name services to act on only those; otherwise the entire stack is torn down.
 
 Examples:
   # Stop and remove the entire stack

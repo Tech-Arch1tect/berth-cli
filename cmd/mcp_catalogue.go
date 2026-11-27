@@ -26,16 +26,17 @@ type mcpFlagGroup struct {
 }
 
 type mcpCommand struct {
-	tool        *mcp.Tool
-	preview     bool
-	positionals []mcpPositional
-	flags       []*pflag.Flag
-	required    []string
-	path        []string
-	exec        bool
-	upload      bool
-	stdinFlag   string
-	groups      []mcpFlagGroup
+	tool           *mcp.Tool
+	preview        bool
+	positionals    []mcpPositional
+	flags          []*pflag.Flag
+	required       []string
+	path           []string
+	exec           bool
+	upload         bool
+	stdinFlag      string
+	fixedArguments []string
+	groups         []mcpFlagGroup
 }
 
 const mcpStdinAnnotation = "mcp_stdin"
@@ -43,7 +44,42 @@ const mcpStdinAnnotation = "mcp_stdin"
 var mcpPropertyName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 func mcpMetadata(risk string, positionals ...string) map[string]string {
-	return map[string]string{"mcp-risk": risk, "mcp-positionals": strings.Join(positionals, ",")}
+	annotations := map[string]string{"mcp-risk": risk}
+	specs := make([]string, len(positionals))
+	for index, positional := range positionals {
+		spec, description, _ := strings.Cut(positional, "|")
+		specs[index] = spec
+		if description != "" {
+			annotations["mcp-positional:"+strings.TrimRight(spec, ".?")] = description
+		}
+	}
+	annotations["mcp-positionals"] = strings.Join(specs, ",")
+	return annotations
+}
+
+const mcpVisibleAnnotation = "mcp_visible"
+
+var mcpPositionalDescriptions = map[string]string{
+	"service":      "Service name as defined in the stack's compose file (see berth_compose_get or berth_inspect)",
+	"service-name": "Service name as defined in the stack's compose file",
+	"old-name":     "Current service name",
+	"new-name":     "New service name; must not already exist in the stack",
+	"image":        "Image reference, for example nginx:1.27 or ghcr.io/org/app:2.1",
+	"command":      "Program and its arguments as separate strings, for example [\"npm\", \"run\", \"start\"]",
+	"entrypoint":   "Entrypoint program and its arguments as separate strings, for example [\"/docker-entrypoint.sh\"]",
+	"key-value":    "Pair written as KEY=value",
+	"key":          "Name to remove",
+	"network-name": "Name of a network defined at stack level",
+	"port-mapping": "Port as [host_ip:]published:target[/protocol], for example 8080:80 or 127.0.0.1:8443:443/tcp",
+	"policy":       "Restart policy: no, always, on-failure or unless-stopped",
+	"config-name":  "Name of the stack-level config",
+	"secret-name":  "Name of the stack-level secret",
+	"volume-name":  "Name of the stack-level volume",
+	"volume-mount": "Mount as source:target[:ro]; a source starting with ./, ../ or / is a bind mount, otherwise a named volume",
+	"target-path":  "Container path of the mount to remove, for example /var/lib/data",
+	"path":         "Path relative to the stack directory",
+	"local-path":   "Path of a file on the computer running the MCP server",
+	"operation-id": "Operation ID from berth_operations_list or from a Docker operation result",
 }
 
 func mcpTransportMetadata() map[string]string {
@@ -137,7 +173,14 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 				return entry, fmt.Errorf("duplicate positional property %q", positional.name)
 			}
 			optional = optional || !positional.required
-			property := map[string]any{"type": "string", "description": strings.ReplaceAll(positional.name, "-", " ")}
+			description := command.Annotations["mcp-positional:"+positional.name]
+			if description == "" {
+				description = mcpPositionalDescriptions[positional.name]
+			}
+			if description == "" {
+				return entry, fmt.Errorf("positional %q has no description", positional.name)
+			}
+			property := map[string]any{"type": "string", "description": description}
 			if positional.array {
 				property["type"] = "array"
 				property["items"] = map[string]any{"type": "string"}
@@ -182,6 +225,10 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 	var flagError error
 	flags.VisitAll(func(flag *pflag.Flag) {
 		if flagError != nil || mcpExcludedFlag(flag) || (entry.upload && flag.Name == "yes") {
+			return
+		}
+		if (flag.Name == "output" || flag.Name == "no-colour") && len(flag.Annotations[mcpVisibleAnnotation]) == 0 {
+			entry.fixedArguments = append(entry.fixedArguments, map[string]string{"output": "--output=json", "no-colour": "--no-colour=true"}[flag.Name])
 			return
 		}
 		if _, exists := properties[flag.Name]; exists {
@@ -253,14 +300,34 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 	openWorld := true
 	entry.tool = &mcp.Tool{
 		Name:        "berth_" + strings.ReplaceAll(strings.Join(path, "_"), "-", "_"),
-		Description: command.Long,
+		Description: mcpToolDescription(command, entry, risk, properties),
 		InputSchema: schema,
 		Annotations: &mcp.ToolAnnotations{Title: command.Short, ReadOnlyHint: risk == "read", DestructiveHint: &destructive, OpenWorldHint: &openWorld},
 	}
-	if entry.tool.Description == "" {
-		entry.tool.Description = command.Short
-	}
 	return entry, nil
+}
+
+func mcpToolDescription(command *cobra.Command, entry mcpCommand, risk string, properties map[string]any) string {
+	text := command.Long
+	if text == "" {
+		text = command.Short
+	}
+	if index := strings.Index("\n"+text, "\nExamples:"); index >= 0 {
+		text = text[:max(index-1, 0)]
+	}
+	paragraphs := []string{strings.TrimSpace(text)}
+	_, hasStack := properties["stack"]
+	_, hasServer := properties["server-id"]
+	if hasStack && hasServer {
+		paragraphs = append(paragraphs, "Find server-id and stack with berth_list_stacks.")
+	}
+	if entry.preview {
+		paragraphs = append(paragraphs, "Changes nothing unless yes is true: without it the result is a preview of the change in stdout. Review the preview, then call again with yes=true to apply it.")
+	}
+	if _, follows := properties["follow"]; follows && risk == "write" {
+		paragraphs = append(paragraphs, "Runs immediately. With follow=true (the default) the call waits for the operation to finish, up to timeout, and returns its output; with follow=false it returns as soon as the operation starts, and the operation can be read later with berth_operations_show.")
+	}
+	return strings.Join(paragraphs, "\n\n")
 }
 
 func mcpFlagGroups(flags []*pflag.Flag) []mcpFlagGroup {
@@ -357,7 +424,7 @@ func (c mcpCommand) arguments(input map[string]any) ([]string, error) {
 			return nil, fmt.Errorf("%s are mutually exclusive", strings.Join(group.names, ", "))
 		}
 	}
-	argv := append([]string(nil), c.path...)
+	argv := append(append([]string(nil), c.path...), c.fixedArguments...)
 	for _, flag := range c.flags {
 		value, exists := input[flag.Name]
 		if flag.Name == c.stdinFlag {
