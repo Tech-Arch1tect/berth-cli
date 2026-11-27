@@ -91,3 +91,67 @@ func TestStackCommandsReportTheServerReason(t *testing.T) {
 		t.Fatalf("server reason missing: err=%v stderr=%q", err, result.Stderr.Text)
 	}
 }
+
+const stackEnvFixture = `{"success":true,"data":{"services":{"app":[{"variables":[{"key":"API_TOKEN","value":"***","is_sensitive":true,"source":"compose","is_from_container":false},{"key":"MODE","value":"prod","is_sensitive":false,"source":"runtime","is_from_container":true}]}],"db":[{"variables":[{"key":"PGDATA","value":"/data","is_sensitive":false,"source":"compose","is_from_container":false}]}]}}}`
+
+func TestStackEnvSendsUnmaskOnlyWhenAsked(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		input  map[string]any
+		unmask string
+	}{
+		{"masked by default", map[string]any{}, ""},
+		{"unmask", map[string]any{"unmask": true}, "true"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var path, unmask string
+			test.input["server-id"], test.input["stack"] = "3", "web"
+			result, err := runMCPToolAgainst(t, "berth_stack_env", func(w http.ResponseWriter, r *http.Request) {
+				path, unmask = r.URL.Path, r.URL.Query().Get("unmask")
+				jsonReply(w, stackEnvFixture)
+			}, test.input)
+			if err != nil {
+				t.Fatalf("env failed: %v stderr=%q", err, result.Stderr.Text)
+			}
+			if path != "/api/v1/servers/3/stacks/web/environment" || unmask != test.unmask {
+				t.Fatalf("request path=%s unmask=%q", path, unmask)
+			}
+			services := result.Data.(map[string]any)["services"].(map[string]any)
+			token := services["app"].([]any)[0].(map[string]any)["variables"].([]any)[0].(map[string]any)
+			if len(services) != 2 || token["value"] != "***" || token["is_sensitive"] != true {
+				t.Fatalf("services = %#v", services)
+			}
+		})
+	}
+}
+
+func TestStackEnvFiltersToOneService(t *testing.T) {
+	result, err := runMCPToolAgainst(t, "berth_stack_env", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, stackEnvFixture)
+	}, map[string]any{"server-id": "3", "stack": "web", "service": "db"})
+	if err != nil {
+		t.Fatalf("env failed: %v stderr=%q", err, result.Stderr.Text)
+	}
+	services := result.Data.(map[string]any)["services"].(map[string]any)
+	if _, other := services["app"]; len(services) != 1 || other {
+		t.Fatalf("services = %#v", services)
+	}
+
+	result, err = runMCPToolAgainst(t, "berth_stack_env", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, stackEnvFixture)
+	}, map[string]any{"server-id": "3", "stack": "web", "service": "cache"})
+	if err == nil || result.Data != nil || !strings.Contains(result.Stderr.Text, `service "cache" has no environment`) {
+		t.Fatalf("unknown service accepted: err=%v stderr=%q", err, result.Stderr.Text)
+	}
+}
+
+func TestStackEnvReportsTheServerReasonForUnmasking(t *testing.T) {
+	result, err := runMCPToolAgainst(t, "berth_stack_env", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"success":false,"data":{},"error":{"code":"forbidden","message":"cannot access this stack"}}`)
+	}, map[string]any{"server-id": "3", "stack": "web", "unmask": true})
+	if err == nil || result.Data != nil || !strings.Contains(result.Stderr.Text, "cannot access this stack") {
+		t.Fatalf("server reason missing: err=%v stderr=%q", err, result.Stderr.Text)
+	}
+}

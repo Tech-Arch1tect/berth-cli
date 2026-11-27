@@ -63,13 +63,29 @@ action is allowed before attempting it.`,
 	Annotations: mcpMetadata("read"),
 }
 
+var stackEnvCmd = &cobra.Command{
+	Use:   "env [service]",
+	Short: "Show a stack's environment variables",
+	Long: `Show the environment variables of a stack's services, or of one service: key,
+value, where it comes from (the compose configuration or the running
+container) and whether it is sensitive. Variables whose names look like
+secrets (for example containing PASSWORD or TOKEN) are sensitive, and their
+values are returned as *** unless unmask is set. Unmasking needs the
+stacks.manage permission and is recorded in the security audit log as
+stack secrets viewed.`,
+	Args:        cobra.RangeArgs(0, 1),
+	RunE:        runStackEnv,
+	Annotations: mcpMetadata("read", "service?"),
+}
+
 func init() {
 	rootCmd.AddCommand(stackCmd)
-	for _, command := range []*cobra.Command{stackImagesCmd, stackNetworksCmd, stackVolumesCmd, stackPermissionsCmd} {
+	for _, command := range []*cobra.Command{stackImagesCmd, stackNetworksCmd, stackVolumesCmd, stackPermissionsCmd, stackEnvCmd} {
 		stackCmd.AddCommand(command)
 		addServerIDFlag(command, false)
 		addStackFlag(command, false)
 	}
+	stackEnvCmd.Flags().Bool("unmask", false, "Return the real values of sensitive variables (needs stacks.manage; audited)")
 }
 
 type stackRequest struct {
@@ -255,4 +271,63 @@ func runStackPermissions(cmd *cobra.Command, _ []string) error {
 	}
 	_, err = fmt.Fprintln(os.Stdout, strings.Join(permissions, "\n"))
 	return err
+}
+
+func runStackEnv(cmd *cobra.Command, args []string) error {
+	r, err := newStackRequest(cmd)
+	if err != nil {
+		return err
+	}
+	unmask, _ := cmd.Flags().GetBool("unmask")
+	request := r.client.API.StacksAPI.ApiV1ServersServeridStacksStacknameEnvironmentGet(r.client.Ctx, r.server, r.stack)
+	if unmask {
+		request = request.Unmask("true")
+	}
+	resp, _, err := request.Execute()
+	if err != nil {
+		return fmt.Errorf("failed to read stack environment: %w", err)
+	}
+	if !resp.Success {
+		return fmt.Errorf("failed to read stack environment: API returned success=false")
+	}
+	services := resp.Data.Services
+	if services == nil {
+		services = map[string][]berth.ServiceEnvironment{}
+	}
+	if len(args) == 1 {
+		selected, ok := services[args[0]]
+		if !ok {
+			return fmt.Errorf("service %q has no environment in stack %q", args[0], r.stack)
+		}
+		services = map[string][]berth.ServiceEnvironment{args[0]: selected}
+	}
+	if r.json {
+		return r.printer.Print(os.Stdout, map[string]any{"services": services})
+	}
+	names := make([]string, 0, len(services))
+	for name := range services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	table := &output.TableData{Columns: []output.Column{
+		{Header: "Service", Field: "service"},
+		{Header: "Key", Field: "key"},
+		{Header: "Value", Field: "value"},
+		{Header: "Sensitive", Field: "sensitive"},
+		{Header: "Source", Field: "source"},
+	}}
+	for _, name := range names {
+		for _, group := range services[name] {
+			for _, variable := range group.Variables {
+				table.Rows = append(table.Rows, map[string]any{
+					"service": name, "key": variable.Key, "value": variable.Value,
+					"sensitive": variable.IsSensitive, "source": variable.Source,
+				})
+			}
+		}
+	}
+	if len(table.Rows) == 0 {
+		return r.printer.PrintEmpty(os.Stdout, "No environment variables.")
+	}
+	return r.printer.Print(os.Stdout, table)
 }
