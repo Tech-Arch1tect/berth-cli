@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,14 +14,15 @@ import (
 	"time"
 
 	"github.com/Tech-Arch1tect/berth-cli/pkg/config"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func runMCPToolAgainst(t *testing.T, toolName string, handler http.HandlerFunc, input map[string]any) (mcpExecutionResult, error) {
 	t.Helper()
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
+	api := httptest.NewServer(handler)
+	t.Cleanup(api.Close)
 	t.Setenv("BERTH_MCP_TEST_CHILD", "1")
-	executor, err := newMCPExecutor(&config.Config{Server: server.URL, APIKey: "stub-test-key"})
+	executor, err := newMCPExecutor(&config.Config{Server: api.URL, APIKey: "stub-test-key"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,15 +30,47 @@ func runMCPToolAgainst(t *testing.T, toolName string, handler http.HandlerFunc, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range commands {
-		if command.tool.Name == toolName {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			return executor.execute(ctx, command, input)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	server := mcp.NewServer(&mcp.Implementation{Name: "berth-cli", Version: "test"}, nil)
+	if err := registerMCPTools(server, commands, executor, ctx); err != nil {
+		t.Fatal(err)
+	}
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, serverTransport, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: toolName, Arguments: input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := []byte(nil)
+	if text, ok := result.Content[0].(*mcp.TextContent); ok && !result.IsError {
+		encoded = []byte(text.Text)
+	} else if encoded, err = json.Marshal(result.StructuredContent); err != nil {
+		t.Fatal(err)
+	}
+	var output mcpExecutionResult
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if result.StructuredContent != nil {
+		if err := decoder.Decode(&output); err != nil {
+			t.Fatalf("decoding tool result %s: %v", encoded, err)
 		}
 	}
-	t.Fatalf("%s is missing", toolName)
-	return mcpExecutionResult{}, nil
+	if result.IsError {
+		text, _ := result.Content[0].(*mcp.TextContent)
+		if text == nil {
+			return output, errors.New("tool call failed")
+		}
+		return output, errors.New(text.Text)
+	}
+	return output, nil
 }
 
 func vulnFixture(id, severity string, cvss float64, pkg, image string) string {

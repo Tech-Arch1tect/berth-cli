@@ -82,7 +82,7 @@ func init() {
 		addServerIDFlag(command, false)
 		addStackFlag(command, false)
 	}
-	vulnscanShowCmd.Flags().Int32("scan-id", 0, "Scan ID from the scan history; omit for the latest scan")
+	vulnscanShowCmd.Flags().Int32("scan-id", 0, "Scan ID from the scan history; omit or 0 for the latest scan")
 	vulnscanShowCmd.Flags().String("severity", "unknown", "Minimum severity to show: critical, high, medium, low, negligible or unknown (everything)")
 	vulnscanShowCmd.Flags().String("package", "", "Show only packages whose name contains this text")
 	vulnscanShowCmd.Flags().String("image", "", "Show only images whose name contains this text")
@@ -238,8 +238,8 @@ func runVulnscanShow(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("stack name must not be empty")
 	}
 	scanID, _ := cmd.Flags().GetInt32("scan-id")
-	if cmd.Flags().Changed("scan-id") && scanID <= 0 {
-		return fmt.Errorf("scan ID must be a positive whole number")
+	if scanID < 0 {
+		return fmt.Errorf("scan ID must not be negative")
 	}
 	severity, _ := cmd.Flags().GetString("severity")
 	minimum := -1
