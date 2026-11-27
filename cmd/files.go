@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"time"
@@ -15,10 +16,12 @@ import (
 	berth "github.com/tech-arch1tect/berth-go-api-client"
 )
 
+const stackFileReadLimit = 10 * 1024 * 1024
+
 var filesCmd = &cobra.Command{
 	Use:   "files",
 	Short: "Browse and edit stack files",
-	Long:  `List, read and write files inside a stack directory.`,
+	Long:  `List, read, write and upload files inside a stack directory.`,
 }
 
 var filesListCmd = &cobra.Command{
@@ -45,27 +48,51 @@ var filesWriteCmd = &cobra.Command{
 	Use:   "write <path>",
 	Short: "Write a stack file",
 	Long: `Create or overwrite a file inside the stack, relative to the stack directory.
-The current content is compared with the new content and the difference is
-shown before anything is written. Writes apply only after confirmation or
-with --yes.
+The content comes from --content, or from standard input when --content is
+omitted. The current content is compared with the new content and the
+difference is shown before anything is written; files over 10 MB are compared
+by size. Writes apply only after confirmation or with --yes.
 
 Examples:
-  berth-cli files write -s 1 -n my-stack .env --content "$(cat .env)"
-  berth-cli files write -s 1 -n my-stack logo.png --encoding base64 --content "$(base64 -w0 logo.png)" --yes`,
+  berth-cli files write -s 1 -n my-stack .env --content "API_URL=https://example.com"
+  berth-cli files write -s 1 -n my-stack .env --yes < .env
+  base64 -w0 logo.png | berth-cli files write -s 1 -n my-stack logo.png --encoding base64 --yes`,
 	Args:        cobra.ExactArgs(1),
 	RunE:        runFilesWrite,
 	Annotations: mcpMetadata("confirm-write", "path"),
+}
+
+var filesUploadCmd = &cobra.Command{
+	Use:   "upload <local-path> <path>",
+	Short: "Upload a local file into a stack",
+	Long: `Upload a local file to a path inside the stack, relative to the stack
+directory, through the same upload endpoint as the web interface, so the
+agent's upload size limit applies. Use - as the local path to read standard
+input. The upload is described before anything is sent and applies only after
+confirmation or with --yes.
+
+Through MCP the local path is read by the MCP server, never by the tool
+caller. Every upload must be approved by the user in the MCP client, or the
+file must lie inside BERTH_MCP_UPLOAD_DIR.
+
+Examples:
+  berth-cli files upload -s 1 -n my-stack ./backup.tar.gz data/backup.tar.gz
+  berth-cli files upload -s 1 -n my-stack - data/dump.sql --yes < dump.sql`,
+	Args:        cobra.ExactArgs(2),
+	RunE:        runFilesUpload,
+	Annotations: mcpMetadata("local-upload", "local-path", "path"),
 }
 
 func init() {
 	rootCmd.AddCommand(filesCmd)
 	addServerIDFlag(filesCmd, true)
 	addStackFlag(filesCmd, true)
-	filesCmd.AddCommand(filesListCmd, filesReadCmd, filesWriteCmd)
-	filesWriteCmd.Flags().String("content", "", "New file content")
-	filesWriteCmd.MarkFlagRequired("content")
+	filesCmd.AddCommand(filesListCmd, filesReadCmd, filesWriteCmd, filesUploadCmd)
+	filesWriteCmd.Flags().String("content", "", "New file content (read from standard input when omitted)")
+	filesWriteCmd.Flags().SetAnnotation("content", mcpStdinAnnotation, []string{"true"})
 	filesWriteCmd.Flags().String("encoding", "utf-8", "Content encoding: utf-8 or base64")
 	addYesFlag(filesWriteCmd)
+	addYesFlag(filesUploadCmd)
 }
 
 func runFilesList(cmd *cobra.Command, args []string) error {
@@ -152,12 +179,18 @@ func runFilesWrite(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	filePath := args[0]
-	name := path.Base(filePath)
-	if filePath == "" || name == "." || name == "/" || name == ".." {
-		return fmt.Errorf("path must name a file")
+	filePath, err := stackFilePath(args[0])
+	if err != nil {
+		return err
 	}
 	content, _ := cmd.Flags().GetString("content")
+	if !cmd.Flags().Changed("content") {
+		input, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return fmt.Errorf("failed to read content from standard input: %w", err)
+		}
+		content = string(input)
+	}
 	encoding, _ := cmd.Flags().GetString("encoding")
 	replacement := []byte(content)
 	switch encoding {
@@ -176,24 +209,22 @@ func runFilesWrite(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	stackName := getStackName(cmd)
-	dir := path.Dir(filePath)
-	if dir == "." {
-		dir = ""
-	}
-	listing, err := listStackDirectory(c, serverID, stackName, dir)
+	existing, createsDir, err := stackFileEntry(c, serverID, stackName, filePath)
 	if err != nil {
 		return err
 	}
-	exists := false
-	for _, entry := range listing.Entries {
-		if entry.Name == name {
-			if entry.IsDirectory {
-				return fmt.Errorf("%s is a directory", filePath)
-			}
-			exists = true
-		}
+	if createsDir {
+		fmt.Printf("Creates the directory %s.\n", path.Dir(filePath))
 	}
-	if exists {
+	switch {
+	case existing == nil:
+		fmt.Printf("Creates %s (%d bytes).\n", filePath, len(replacement))
+		if utf8.Valid(replacement) && len(lineDiff("", string(replacement))) > 0 {
+			displayDiff("", string(replacement))
+		}
+	case existing.Size > stackFileReadLimit:
+		fmt.Printf("Replaces %s (%d bytes) with %d bytes.\n", filePath, existing.Size, len(replacement))
+	default:
 		_, current, err := readStackFile(c, serverID, stackName, filePath)
 		if err != nil {
 			return fmt.Errorf("cannot preview the write: %w", err)
@@ -208,16 +239,137 @@ func runFilesWrite(cmd *cobra.Command, args []string) error {
 		default:
 			displayDiff(string(current), string(replacement))
 		}
-	} else {
-		fmt.Printf("Creates %s (%d bytes).\n", filePath, len(replacement))
-		if utf8.Valid(replacement) && len(lineDiff("", string(replacement))) > 0 {
-			displayDiff("", string(replacement))
-		}
 	}
 	if !skipConfirm && !confirmApply() {
 		fmt.Println("Cancelled.")
 		return nil
 	}
+	if err := writeStackFile(c, serverID, stackName, filePath, content, encoding); err != nil {
+		return err
+	}
+	fmt.Printf("Wrote %s (%d bytes).\n", filePath, len(replacement))
+	return nil
+}
+
+func runFilesUpload(cmd *cobra.Command, args []string) error {
+	serverID, err := getServerID(cmd)
+	if err != nil {
+		return err
+	}
+	localPath := args[0]
+	filePath, err := stackFilePath(args[1])
+	if err != nil {
+		return err
+	}
+	skipConfirm, _ := cmd.Flags().GetBool("yes")
+	if localPath == "-" {
+		staged, err := os.CreateTemp("", "berth-upload-*")
+		if err != nil {
+			return fmt.Errorf("failed to stage standard input: %w", err)
+		}
+		defer os.Remove(staged.Name())
+		defer staged.Close()
+		if _, err := io.Copy(staged, os.Stdin); err != nil {
+			return fmt.Errorf("failed to read standard input: %w", err)
+		}
+		localPath = staged.Name()
+	}
+	info, err := os.Stat(localPath)
+	if err != nil {
+		return fmt.Errorf("cannot upload %s: %w", args[0], err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("cannot upload %s: not a regular file", args[0])
+	}
+	c, err := newClient(cmd)
+	if err != nil {
+		return err
+	}
+	stackName := getStackName(cmd)
+	existing, createsDir, err := stackFileEntry(c, serverID, stackName, filePath)
+	if err != nil {
+		return err
+	}
+	if createsDir {
+		fmt.Printf("Creates the directory %s.\n", path.Dir(filePath))
+	}
+	if existing == nil {
+		fmt.Printf("Creates %s (%d bytes).\n", filePath, info.Size())
+	} else {
+		fmt.Printf("Replaces %s (%d bytes) with %d bytes.\n", filePath, existing.Size, info.Size())
+	}
+	if !skipConfirm && !confirmApply() {
+		fmt.Println("Cancelled.")
+		return nil
+	}
+	if info.Size() == 0 {
+		if err := writeStackFile(c, serverID, stackName, filePath, "", "utf-8"); err != nil {
+			return err
+		}
+	} else {
+		file, err := os.Open(localPath)
+		if err != nil {
+			return fmt.Errorf("cannot upload %s: %w", args[0], err)
+		}
+		resp, _, err := c.API.FilesAPI.ApiV1ServersServeridStacksStacknameFilesUploadPost(c.Ctx, serverID, stackName).File(file).FilePath(filePath).Execute()
+		if err != nil {
+			return fmt.Errorf("failed to upload %s: %w", filePath, err)
+		}
+		if !resp.Success {
+			return fmt.Errorf("failed to upload %s: API returned success=false", filePath)
+		}
+	}
+	fmt.Printf("Uploaded %s (%d bytes).\n", filePath, info.Size())
+	return nil
+}
+
+func stackFilePath(filePath string) (string, error) {
+	name := path.Base(filePath)
+	if filePath == "" || name == "." || name == "/" || name == ".." {
+		return "", fmt.Errorf("path must name a file")
+	}
+	return filePath, nil
+}
+
+func stackFileEntry(c *client.Client, serverID int32, stackName, filePath string) (*berth.FileEntry, bool, error) {
+	parent := func(p string) string {
+		if dir := path.Dir(p); dir != "." && dir != "/" {
+			return dir
+		}
+		return ""
+	}
+	dir := parent(filePath)
+	listing, err := listStackDirectory(c, serverID, stackName, dir)
+	if err == nil {
+		for _, entry := range listing.Entries {
+			if entry.Name == path.Base(filePath) {
+				if entry.IsDirectory {
+					return nil, false, fmt.Errorf("%s is a directory", filePath)
+				}
+				return &entry, false, nil
+			}
+		}
+		return nil, false, nil
+	}
+	for missing := dir; missing != ""; missing = parent(missing) {
+		ancestor, ancestorErr := listStackDirectory(c, serverID, stackName, parent(missing))
+		if ancestorErr != nil {
+			continue
+		}
+		for _, entry := range ancestor.Entries {
+			if entry.Name == path.Base(missing) {
+				if entry.IsDirectory {
+					return nil, false, err
+				}
+				return nil, false, fmt.Errorf("%s is a file, not a directory", missing)
+			}
+		}
+		return nil, true, nil
+	}
+	return nil, false, err
+}
+
+func writeStackFile(c *client.Client, serverID int32, stackName, filePath, content, encoding string) error {
 	request := berth.NewWriteFileRequest(content, filePath)
 	request.SetEncoding(encoding)
 	resp, _, err := c.API.FilesAPI.ApiV1ServersServeridStacksStacknameFilesWritePost(c.Ctx, serverID, stackName).WriteFileRequest(*request).Execute()
@@ -227,7 +379,6 @@ func runFilesWrite(cmd *cobra.Command, args []string) error {
 	if !resp.Success {
 		return fmt.Errorf("failed to write %s: API returned success=false", filePath)
 	}
-	fmt.Printf("Wrote %s (%d bytes).\n", filePath, len(replacement))
 	return nil
 }
 

@@ -44,13 +44,16 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	if executor.uploadDir, err = mcpUploadDir(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	server := mcp.NewServer(&mcp.Implementation{Name: "berth-cli", Version: Version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{},
-		Instructions: "Tools run isolated Berth CLI processes with a connection fixed when this server starts. Compose and file write tools preview by default and apply only when yes is true. stdout and stderr capture at most 1 MiB each of original output and redact the API key before encoding; binary output is base64. exit_code measures the local CLI process, not remote termination. Cancellation stops the local process and remote operations may continue.",
+		Instructions: "Tools run isolated Berth CLI processes with a connection fixed when this server starts. Compose and file write tools preview by default and apply only when yes is true. berth_files_upload reads a file on this computer and sends it only after the user approves it in the client, or when it lies inside BERTH_MCP_UPLOAD_DIR. stdout and stderr capture at most 1 MiB each of original output and redact the API key before encoding; binary output is base64. exit_code measures the local CLI process, not remote termination. Cancellation stops the local process and remote operations may continue.",
 	})
 	if err := registerMCPTools(server, commands, executor, lifetime); err != nil {
 		return err
@@ -65,7 +68,7 @@ func registerMCPTools(server *mcp.Server, commands []mcpCommand, executor *mcpEx
 		}
 	}()
 	for _, command := range commands {
-		mcp.AddTool(server, command.tool, func(ctx context.Context, _ *mcp.CallToolRequest, input map[string]any) (*mcp.CallToolResult, any, error) {
+		mcp.AddTool(server, command.tool, func(ctx context.Context, request *mcp.CallToolRequest, input map[string]any) (*mcp.CallToolResult, any, error) {
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			stop := context.AfterFunc(lifetime, cancel)
@@ -73,7 +76,17 @@ func registerMCPTools(server *mcp.Server, commands []mcpCommand, executor *mcpEx
 			if lifetime.Err() != nil {
 				cancel()
 			}
-			output, err := executor.execute(ctx, command, input)
+			var output mcpExecutionResult
+			var err error
+			if command.upload {
+				var inputRequired *mcp.CallToolResult
+				inputRequired, output, err = executor.upload(ctx, command, input, request.Params, mcpCanElicit(request.Session))
+				if inputRequired != nil {
+					return inputRequired, nil, nil
+				}
+			} else {
+				output, err = executor.execute(ctx, command, input)
+			}
 			encoded, encodeErr := json.Marshal(output)
 			if encodeErr != nil {
 				return nil, nil, encodeErr

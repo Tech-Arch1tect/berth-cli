@@ -33,8 +33,12 @@ type mcpCommand struct {
 	required    []string
 	path        []string
 	exec        bool
+	upload      bool
+	stdinFlag   string
 	groups      []mcpFlagGroup
 }
+
+const mcpStdinAnnotation = "mcp_stdin"
 
 var mcpPropertyName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
@@ -108,6 +112,8 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 		entry.preview = true
 	case "exec":
 		entry.exec = true
+	case "local-upload":
+		entry.upload = true
 	default:
 		return entry, fmt.Errorf("missing or invalid risk metadata")
 	}
@@ -175,7 +181,7 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 	flags.AddFlagSet(command.InheritedFlags())
 	var flagError error
 	flags.VisitAll(func(flag *pflag.Flag) {
-		if flagError != nil || mcpExcludedFlag(flag) {
+		if flagError != nil || mcpExcludedFlag(flag) || (entry.upload && flag.Name == "yes") {
 			return
 		}
 		if _, exists := properties[flag.Name]; exists {
@@ -187,7 +193,15 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 			flagError = err
 			return
 		}
-		if len(flag.Annotations[cobra.BashCompOneRequiredFlag]) > 0 {
+		stdin := len(flag.Annotations[mcpStdinAnnotation]) > 0
+		if stdin {
+			if entry.stdinFlag != "" || flag.Value.Type() != "string" {
+				flagError = fmt.Errorf("only one string flag can be sent on standard input")
+				return
+			}
+			entry.stdinFlag = flag.Name
+		}
+		if stdin || len(flag.Annotations[cobra.BashCompOneRequiredFlag]) > 0 {
 			delete(property, "default")
 			entry.required = append(entry.required, flag.Name)
 		}
@@ -199,6 +213,9 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 	}
 	if entry.preview && (flags.Lookup("yes") == nil || flags.Lookup("yes").Value.Type() != "bool") {
 		return entry, fmt.Errorf("confirmed write requires a boolean yes flag")
+	}
+	if entry.upload && (len(entry.positionals) != 2 || entry.positionals[0].name != "local-path" || entry.positionals[0].array || entry.stdinFlag != "" || flags.Lookup("yes") == nil || flags.Lookup("yes").Value.Type() != "bool") {
+		return entry, fmt.Errorf("local upload requires local-path and target positionals and a boolean yes flag")
 	}
 	if len(path) == 0 || command.Short == "" {
 		return entry, fmt.Errorf("missing command path or description")
@@ -343,6 +360,12 @@ func (c mcpCommand) arguments(input map[string]any) ([]string, error) {
 	argv := append([]string(nil), c.path...)
 	for _, flag := range c.flags {
 		value, exists := input[flag.Name]
+		if flag.Name == c.stdinFlag {
+			if _, ok := value.(string); !ok {
+				return nil, fmt.Errorf("%s must be a string", flag.Name)
+			}
+			continue
+		}
 		if !exists {
 			switch flag.Name {
 			case "output":
@@ -425,6 +448,9 @@ func (c mcpCommand) arguments(input map[string]any) ([]string, error) {
 			if !ok {
 				return nil, fmt.Errorf("%s must be a string", positional.name)
 			}
+			if c.upload && positional.name == "local-path" {
+				text = "-"
+			}
 			positionals = append(positionals, text)
 		}
 	}
@@ -434,6 +460,9 @@ func (c mcpCommand) arguments(input map[string]any) ([]string, error) {
 		}
 		argv = append(argv, positionals[0], "--")
 		return append(argv, positionals[1:]...), nil
+	}
+	if c.upload {
+		argv = append(argv, "--yes=true")
 	}
 	if len(positionals) > 0 {
 		argv = append(argv, "--")

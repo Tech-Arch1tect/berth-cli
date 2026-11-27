@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,9 @@ type mcpExecutor struct {
 	executable  string
 	environment []string
 	key         []byte
+	server      string
+	uploadDir   string
+	stateKey    []byte
 }
 
 func newMCPExecutor(cfg *config.Config) (*mcpExecutor, error) {
@@ -64,14 +68,29 @@ func newMCPExecutor(cfg *config.Config) (*mcpExecutor, error) {
 		"BERTH_INSECURE="+strconv.FormatBool(cfg.Insecure),
 		"NO_COLOR=1",
 	)
-	return &mcpExecutor{executable: executable, environment: frozen, key: []byte(cfg.APIKey)}, nil
+	stateKey := make([]byte, 32)
+	if _, err := rand.Read(stateKey); err != nil {
+		return nil, fmt.Errorf("creating the request state key: %w", err)
+	}
+	return &mcpExecutor{executable: executable, environment: frozen, key: []byte(cfg.APIKey), server: cfg.Server, stateKey: stateKey}, nil
 }
 
 func (e *mcpExecutor) execute(ctx context.Context, command mcpCommand, input map[string]any) (mcpExecutionResult, error) {
+	var stdin io.Reader
+	if content, ok := input[command.stdinFlag].(string); ok && command.stdinFlag != "" {
+		stdin = strings.NewReader(content)
+	}
+	return e.run(ctx, command, input, stdin)
+}
+
+func (e *mcpExecutor) run(ctx context.Context, command mcpCommand, input map[string]any, stdin io.Reader) (mcpExecutionResult, error) {
 	result := mcpExecutionResult{
 		Stdout:      mcpOutput{Encoding: "utf-8"},
 		Stderr:      mcpOutput{Encoding: "utf-8"},
 		PreviewOnly: command.preview && input["yes"] != true,
+	}
+	if command.upload && stdin == nil {
+		return result, fmt.Errorf("local uploads must be approved before they run")
 	}
 	arguments, err := command.arguments(input)
 	if err != nil {
@@ -82,6 +101,7 @@ func (e *mcpExecutor) execute(ctx context.Context, command mcpCommand, input map
 	stderr := mcpCapture{key: e.key}
 	child := exec.CommandContext(ctx, e.executable, arguments...)
 	child.Env = e.environment
+	child.Stdin = stdin
 	child.Stdout = &stdout
 	child.Stderr = &stderr
 	err = child.Run()
