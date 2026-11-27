@@ -46,7 +46,7 @@ type uploadTestFile struct {
 
 func (api *uploadTestAPI) serve(t *testing.T) {
 	t.Helper()
-	api.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	api.server = httptest.NewServer(withServerVersion(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.mu.Lock()
 		defer api.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -80,7 +80,7 @@ func (api *uploadTestAPI) serve(t *testing.T) {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 			http.Error(w, "unexpected", http.StatusNotFound)
 		}
-	}))
+	})))
 	t.Cleanup(api.server.Close)
 }
 

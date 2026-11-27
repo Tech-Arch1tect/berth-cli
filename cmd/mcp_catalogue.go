@@ -353,7 +353,7 @@ func mcpFlagGroups(flags []*pflag.Flag) []mcpFlagGroup {
 
 func mcpExcludedFlag(flag *pflag.Flag) bool {
 	switch flag.Name {
-	case "server", "api-key", "insecure", "verbose":
+	case "server", "api-key", "insecure", "verbose", "ignore-version-mismatch":
 		return true
 	}
 	return len(flag.Annotations[cobra.FlagSetByCobraAnnotation]) > 0

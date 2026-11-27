@@ -185,8 +185,11 @@ func runDockerOperation(command string) func(*cobra.Command, []string) error {
 		if dockerFollow && dockerTimeout <= 0 {
 			return fmt.Errorf("--timeout must be positive")
 		}
-
-		operationID, err := startOperation(client.New(cfg), serverID, getStackName(cmd), berth.OperationRequest{
+		c, err := newCheckedClient(cfg)
+		if err != nil {
+			return err
+		}
+		operationID, err := startOperation(c, serverID, getStackName(cmd), berth.OperationRequest{
 			Command:  command,
 			Options:  dockerOptions,
 			Services: dockerServices,

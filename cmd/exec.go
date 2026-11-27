@@ -64,6 +64,9 @@ func runExec(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := newCheckedClient(cfg); err != nil {
+		return err
+	}
 	start := berth.NewTerminalStartMessage(args[0], "terminal_start")
 	start.SetStackName(getStackName(cmd))
 	start.SetCommand(args[1:])

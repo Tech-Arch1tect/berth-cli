@@ -80,7 +80,7 @@ func newClient(cmd *cobra.Command) (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return client.New(cfg), nil
+	return newCheckedClient(cfg)
 }
 
 func getOutputFormat() (output.Format, error) {

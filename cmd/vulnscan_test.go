@@ -19,7 +19,7 @@ import (
 
 func runMCPToolAgainst(t *testing.T, toolName string, handler http.HandlerFunc, input map[string]any) (mcpExecutionResult, error) {
 	t.Helper()
-	api := httptest.NewServer(handler)
+	api := httptest.NewServer(withServerVersion(handler))
 	t.Cleanup(api.Close)
 	t.Setenv("BERTH_MCP_TEST_CHILD", "1")
 	executor, err := newMCPExecutor(&config.Config{Server: api.URL, APIKey: "stub-test-key"})
