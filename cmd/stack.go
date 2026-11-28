@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -78,6 +79,19 @@ stack secrets viewed.`,
 	Annotations: mcpMetadata("read", "service?"),
 }
 
+var stackCreateCmd = &cobra.Command{
+	Use:   "create <name>",
+	Short: "Create a stack",
+	Long: `Create a stack on a server: a new stack directory holding a starter
+docker-compose.yml. Nothing else is created and nothing starts. The name must
+be free on the server and allowed by your stacks.create permission. Stacks
+cannot be deleted through Berth, so check the name first. Next, define
+services with the compose tools and start the stack with berth_docker_up.`,
+	Args:        cobra.ExactArgs(1),
+	RunE:        runStackCreate,
+	Annotations: mcpMetadata("confirm-write", "name|Name of the new stack: the directory name on the server"),
+}
+
 func init() {
 	rootCmd.AddCommand(stackCmd)
 	for _, command := range []*cobra.Command{stackImagesCmd, stackNetworksCmd, stackVolumesCmd, stackPermissionsCmd, stackEnvCmd} {
@@ -86,6 +100,9 @@ func init() {
 		addStackFlag(command, false)
 	}
 	stackEnvCmd.Flags().Bool("unmask", false, "Return the real values of sensitive variables (needs stacks.manage; audited)")
+	stackCmd.AddCommand(stackCreateCmd)
+	addServerIDFlag(stackCreateCmd, false)
+	addYesFlag(stackCreateCmd)
 }
 
 type stackRequest struct {
@@ -330,4 +347,52 @@ func runStackEnv(cmd *cobra.Command, args []string) error {
 		return r.printer.PrintEmpty(os.Stdout, "No environment variables.")
 	}
 	return r.printer.Print(os.Stdout, table)
+}
+
+func runStackCreate(cmd *cobra.Command, args []string) error {
+	serverID, err := getServerID(cmd)
+	if err != nil {
+		return err
+	}
+	name := args[0]
+	if name == "" {
+		return fmt.Errorf("stack name must not be empty")
+	}
+	skipConfirm, _ := cmd.Flags().GetBool("yes")
+	c, err := newClient(cmd)
+	if err != nil {
+		return err
+	}
+	allowed, _, err := c.API.StacksAPI.ApiV1ServersServeridStacksCanCreateGet(c.Ctx, serverID).Execute()
+	if err != nil {
+		return fmt.Errorf("failed to check whether stacks can be created: %w", err)
+	}
+	if !allowed.Success || !allowed.Data.CanCreate {
+		return fmt.Errorf("you may not create stacks on server %d", serverID)
+	}
+	_, existing, err := c.API.StacksAPI.ApiV1ServersServeridStacksStacknameGet(c.Ctx, serverID, name).Execute()
+	switch {
+	case err == nil:
+		return fmt.Errorf("stack %q already exists on server %d", name, serverID)
+	case existing == nil || existing.StatusCode != http.StatusNotFound:
+		return fmt.Errorf("failed to check whether stack %q exists: %w", name, err)
+	}
+	fmt.Printf("Creates stack %s on server %d: a new stack directory with a starter docker-compose.yml.\n", name, serverID)
+	if !skipConfirm && !confirmApply() {
+		fmt.Println("Cancelled.")
+		return nil
+	}
+	resp, _, err := c.API.StacksAPI.ApiV1ServersServeridStacksPost(c.Ctx, serverID).CreateStackRequest(berth.CreateStackRequest{Name: name}).Execute()
+	if err != nil {
+		return fmt.Errorf("failed to create stack: %w", err)
+	}
+	if !resp.Success {
+		return fmt.Errorf("failed to create stack: API returned success=false")
+	}
+	created := resp.Data.Stack.Get()
+	if created == nil {
+		return fmt.Errorf("failed to create stack: API returned no stack")
+	}
+	fmt.Printf("Created stack %s at %s with %s.\n", created.Name, created.Path, created.ComposeFile)
+	return nil
 }
