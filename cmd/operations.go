@@ -31,9 +31,31 @@ var operationsShowCmd = &cobra.Command{
 	Annotations: mcpMetadata("read", "operation-id"),
 }
 
+var operationsRunningCmd = &cobra.Command{
+	Use:   "running",
+	Short: "List your operations that are still running",
+	Long: `List the operations you started that have not finished and have produced
+output within the last five minutes, newest first, in the same shape as the
+operation list. Read an operation's output with berth_operations_show.`,
+	Args:        cobra.NoArgs,
+	RunE:        runOperationsRunning,
+	Annotations: mcpMetadata("read"),
+}
+
+var operationsStatsCmd = &cobra.Command{
+	Use:   "stats",
+	Short: "Count your recorded operations by outcome",
+	Long: `Count the operations you have run: total, successful, failed, incomplete (no
+recorded end, including operations still running and ones that stopped
+reporting) and recent (started in the last 24 hours).`,
+	Args:        cobra.NoArgs,
+	RunE:        runOperationsStats,
+	Annotations: mcpMetadata("read"),
+}
+
 func init() {
 	rootCmd.AddCommand(operationsCmd)
-	operationsCmd.AddCommand(operationsListCmd, operationsShowCmd)
+	operationsCmd.AddCommand(operationsListCmd, operationsShowCmd, operationsRunningCmd, operationsStatsCmd)
 	operationsListCmd.Flags().StringP("server-id", "s", "", "Filter by positive server ID")
 	operationsListCmd.Flags().String("stack", "", "Filter by stack name substring")
 	operationsListCmd.Flags().String("search", "", "Search recorded operation history")
@@ -203,6 +225,59 @@ func runOperationsShow(cmd *cobra.Command, args []string) error {
 		}
 	}
 	return nil
+}
+
+func runOperationsRunning(cmd *cobra.Command, _ []string) error {
+	format, err := getOutputFormat()
+	if err != nil {
+		return err
+	}
+	c, err := newClient(cmd)
+	if err != nil {
+		return err
+	}
+	resp, _, err := c.API.OperationLogsAPI.ApiV1RunningOperationsGet(c.Ctx).Execute()
+	if err != nil {
+		return fmt.Errorf("failed to list running operations: %w", err)
+	}
+	if !resp.Success {
+		return fmt.Errorf("failed to list running operations: API returned success=false")
+	}
+	views := make([]operationHistoryView, len(resp.Data.Operations))
+	for i := range resp.Data.Operations {
+		views[i] = operationHistory(&resp.Data.Operations[i])
+	}
+	if format == output.FormatJSON {
+		return output.New(format).Print(os.Stdout, struct {
+			Operations []operationHistoryView `json:"operations"`
+		}{views})
+	}
+	return printOperationHistory(views)
+}
+
+func runOperationsStats(cmd *cobra.Command, _ []string) error {
+	format, err := getOutputFormat()
+	if err != nil {
+		return err
+	}
+	c, err := newClient(cmd)
+	if err != nil {
+		return err
+	}
+	resp, _, err := c.API.OperationLogsAPI.ApiV1OperationLogsStatsGet(c.Ctx).Execute()
+	if err != nil {
+		return fmt.Errorf("failed to read operation statistics: %w", err)
+	}
+	if !resp.Success {
+		return fmt.Errorf("failed to read operation statistics: API returned success=false")
+	}
+	if format == output.FormatJSON {
+		return output.New(format).Print(os.Stdout, resp.Data)
+	}
+	stats := resp.Data
+	_, err = fmt.Fprintf(os.Stdout, "Operations: %d total, %d successful, %d failed, %d incomplete, %d in the last 24 hours\n",
+		stats.TotalOperations, stats.SuccessfulOperations, stats.FailedOperations, stats.IncompleteOperations, stats.RecentOperations)
+	return err
 }
 
 func printOperationHistory(views []operationHistoryView) error {
