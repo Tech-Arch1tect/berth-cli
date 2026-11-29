@@ -58,7 +58,7 @@ func init() {
 	addYesFlag(backupsRestoreCmd)
 }
 
-func runBackupOperation(cmd *cobra.Command, serverID int32, stackName string, request berth.OperationRequest) error {
+func runStackOperation(cmd *cobra.Command, serverID int32, stackName string, request berth.OperationRequest) error {
 	follow, _ := cmd.Flags().GetBool("follow")
 	timeout, _ := cmd.Flags().GetDuration("timeout")
 	if follow && timeout <= 0 {
@@ -106,7 +106,7 @@ func runBackupsCreate(cmd *cobra.Command, _ []string) error {
 		}
 		options = append(options, "--label", label)
 	}
-	return runBackupOperation(cmd, serverID, stackName, berth.OperationRequest{Command: "create-backup", Options: options, Services: []string{}})
+	return runStackOperation(cmd, serverID, stackName, berth.OperationRequest{Command: "create-backup", Options: options, Services: []string{}})
 }
 
 func runBackupsRestore(cmd *cobra.Command, args []string) error {
@@ -203,5 +203,5 @@ func runBackupsRestore(cmd *cobra.Command, args []string) error {
 	if sparse {
 		options = append(options, "--sparse")
 	}
-	return runBackupOperation(cmd, serverID, stackName, berth.OperationRequest{Command: "restore-backup", Options: options, Services: []string{}})
+	return runStackOperation(cmd, serverID, stackName, berth.OperationRequest{Command: "restore-backup", Options: options, Services: []string{}})
 }
