@@ -44,7 +44,10 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if executor.uploadDir, err = mcpUploadDir(); err != nil {
+	if executor.uploadDir, err = mcpLocalDir("BERTH_MCP_UPLOAD_DIR"); err != nil {
+		return err
+	}
+	if executor.downloadDir, err = mcpLocalDir("BERTH_MCP_DOWNLOAD_DIR"); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -53,7 +56,7 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 	server := mcp.NewServer(&mcp.Implementation{Name: "berth-cli", Version: Version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{},
-		Instructions: "Tools run isolated Berth CLI processes with a connection fixed when this server starts. Compose and file write tools preview by default and apply only when yes is true. berth_files_upload reads a file on this computer and sends it only after the user approves it in the client, or when it lies inside BERTH_MCP_UPLOAD_DIR. stdout and stderr capture at most 1 MiB each of original output and redact the API key before encoding; binary output is base64. exit_code measures the local CLI process, not remote termination. Cancellation stops the local process and remote operations may continue.",
+		Instructions: "Tools run isolated Berth CLI processes with a connection fixed when this server starts. Compose and file write tools preview by default and apply only when yes is true. berth_files_upload reads a file on this computer and sends it only after the user approves it in the client, or when it lies inside BERTH_MCP_UPLOAD_DIR. Download tools write a file on this computer only after the user approves the exact path in the client, or when the path lies inside BERTH_MCP_DOWNLOAD_DIR. stdout and stderr capture at most 1 MiB each of original output and redact the API key before encoding; binary output is base64. exit_code measures the local CLI process, not remote termination. Cancellation stops the local process and remote operations may continue.",
 	})
 	if err := registerMCPTools(server, commands, executor, lifetime); err != nil {
 		return err
@@ -78,9 +81,13 @@ func registerMCPTools(server *mcp.Server, commands []mcpCommand, executor *mcpEx
 			}
 			var output mcpExecutionResult
 			var err error
-			if command.upload {
+			if command.upload || command.download {
+				transfer := executor.upload
+				if command.download {
+					transfer = executor.download
+				}
 				var inputRequired *mcp.CallToolResult
-				inputRequired, output, err = executor.upload(ctx, command, input, request.Params, mcpCanElicit(request.Session))
+				inputRequired, output, err = transfer(ctx, command, input, request.Params, mcpCanElicit(request.Session))
 				if inputRequired != nil {
 					return inputRequired, nil, nil
 				}

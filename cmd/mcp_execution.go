@@ -43,6 +43,7 @@ type mcpExecutor struct {
 	key         []byte
 	server      string
 	uploadDir   string
+	downloadDir string
 	stateKey    []byte
 }
 
@@ -77,6 +78,9 @@ func newMCPExecutor(cfg *config.Config) (*mcpExecutor, error) {
 
 func (e *mcpExecutor) execute(ctx context.Context, command mcpCommand, input map[string]any) (mcpExecutionResult, error) {
 	var stdin io.Reader
+	if command.download {
+		return mcpExecutionResult{}, fmt.Errorf("downloads must be approved before they run")
+	}
 	if content, ok := input[command.stdinFlag].(string); ok && command.stdinFlag != "" {
 		stdin = strings.NewReader(content)
 	}

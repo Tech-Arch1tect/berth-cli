@@ -389,15 +389,15 @@ func TestMCPUploadIsNeverRunWithoutApproval(t *testing.T) {
 
 func TestMCPUploadDirMustBeADirectory(t *testing.T) {
 	t.Setenv("BERTH_MCP_UPLOAD_DIR", "")
-	if dir, err := mcpUploadDir(); dir != "" || err != nil {
+	if dir, err := mcpLocalDir("BERTH_MCP_UPLOAD_DIR"); dir != "" || err != nil {
 		t.Fatalf("unset directory: %q %v", dir, err)
 	}
 	t.Setenv("BERTH_MCP_UPLOAD_DIR", filepath.Join(t.TempDir(), "missing"))
-	if _, err := mcpUploadDir(); err == nil {
+	if _, err := mcpLocalDir("BERTH_MCP_UPLOAD_DIR"); err == nil {
 		t.Fatal("missing directory accepted")
 	}
 	t.Setenv("BERTH_MCP_UPLOAD_DIR", localFile(t, t.TempDir(), "file", nil))
-	if _, err := mcpUploadDir(); err == nil {
+	if _, err := mcpLocalDir("BERTH_MCP_UPLOAD_DIR"); err == nil {
 		t.Fatal("file accepted as upload directory")
 	}
 }

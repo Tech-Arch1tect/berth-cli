@@ -34,6 +34,7 @@ type mcpCommand struct {
 	path           []string
 	exec           bool
 	upload         bool
+	download       bool
 	stdinFlag      string
 	fixedArguments []string
 	groups         []mcpFlagGroup
@@ -150,6 +151,8 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 		entry.exec = true
 	case "local-upload":
 		entry.upload = true
+	case "local-download":
+		entry.download = true
 	default:
 		return entry, fmt.Errorf("missing or invalid risk metadata")
 	}
@@ -263,6 +266,9 @@ func describeMCPCommand(command *cobra.Command, path []string) (mcpCommand, erro
 	}
 	if entry.upload && (len(entry.positionals) != 2 || entry.positionals[0].name != "local-path" || entry.positionals[0].array || entry.stdinFlag != "" || flags.Lookup("yes") == nil || flags.Lookup("yes").Value.Type() != "bool") {
 		return entry, fmt.Errorf("local upload requires local-path and target positionals and a boolean yes flag")
+	}
+	if entry.download && (len(entry.positionals) != 2 || entry.positionals[1].name != "local-path" || entry.positionals[1].array || entry.stdinFlag != "" || flags.Lookup("overwrite") == nil || flags.Lookup("overwrite").Value.Type() != "bool") {
+		return entry, fmt.Errorf("local download requires source and local-path positionals and a boolean overwrite flag")
 	}
 	if len(path) == 0 || command.Short == "" {
 		return entry, fmt.Errorf("missing command path or description")
