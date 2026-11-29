@@ -219,6 +219,43 @@ func TestVulnscanHistoryKeepsMissingCountsMissing(t *testing.T) {
 	}
 }
 
+func TestVulnscanShowCountsAPartialScanAndNamesFailedImages(t *testing.T) {
+	partial := strings.Replace(scanFixture(10, "web", "partial", mixedFindings...), `"vulnerabilities"`, `"failed_images":[{"id":1,"scan_id":10,"image_name":"registry:2","status":"failed","error":"scan failed: exit status 1","created_at":"2026-11-27T09:00:00Z","updated_at":"2026-11-27T09:00:00Z"}],"vulnerabilities"`, 1)
+	result, err := runMCPToolAgainst(t, "berth_vulnscan_show", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, `{"success":true,"data":{"scan":`+partial+`,"summary":null}}`)
+	}, map[string]any{"server-id": "1", "stack": "web"})
+	if err != nil {
+		t.Fatalf("show failed: %v stderr=%q", err, result.Stderr.Text)
+	}
+	data := result.Data.(map[string]any)
+	summary, _ := data["summary"].(map[string]any)
+	scan := data["scan"].(map[string]any)
+	if fmt.Sprint(summary["total"]) != "5" || fmt.Sprint(scan["failed_images"]) != "[map[error:scan failed: exit status 1 image:registry:2]]" {
+		t.Fatalf("summary=%v failed_images=%v", data["summary"], scan["failed_images"])
+	}
+}
+
+func TestVulnscanHistoryPagesAndReportsWhatTheServerApplied(t *testing.T) {
+	var query string
+	result, err := runMCPToolAgainst(t, "berth_vulnscan_history", func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		jsonReply(w, `{"success":true,"data":{"page":2,"page_size":100,"total":140,"scans":[{"scan":`+scanFixture(12, "web", "failed")+`}]}}`)
+	}, map[string]any{"server-id": "1", "stack": "web", "page": float64(2), "page-size": float64(500)})
+	if err != nil {
+		t.Fatalf("history failed: %v stderr=%q", err, result.Stderr.Text)
+	}
+	data := result.Data.(map[string]any)
+	if query != "page=2&page_size=500" || fmt.Sprintln(data["page"], data["page_size"], data["total"]) != "2 100 140\n" {
+		t.Fatalf("query=%q data=%v", query, data)
+	}
+	result, err = runMCPToolAgainst(t, "berth_vulnscan_history", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("requested %s despite an invalid page", r.URL)
+	}, map[string]any{"server-id": "1", "stack": "web", "page": float64(0)})
+	if err == nil || !strings.Contains(result.Stderr.Text, "at least 1") {
+		t.Fatalf("page 0 accepted: err=%v stderr=%q", err, result.Stderr.Text)
+	}
+}
+
 func TestVulnscanCompareOrdersAndLimitsNewAndFixed(t *testing.T) {
 	var requested string
 	result, err := runMCPToolAgainst(t, "berth_vulnscan_compare", func(w http.ResponseWriter, r *http.Request) {

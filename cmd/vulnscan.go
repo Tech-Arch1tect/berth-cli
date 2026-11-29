@@ -27,8 +27,10 @@ var vulnscanShowCmd = &cobra.Command{
 	Short: "Show the findings of a stack vulnerability scan",
 	Long: `Show the latest vulnerability scan of a stack, or an earlier scan of the same
 stack by its ID. The result has the scan's status, timing, scanner version and
-coverage, the count of findings by severity (absent until the scan status is
-completed), and the findings themselves:
+coverage, the images that could not be scanned with the reason, the count of
+findings by severity (present once the scan is completed or partial; for a
+partial scan the counts cover only the images that were scanned), and the
+findings themselves:
 vulnerability ID, severity, CVSS score, package, installed and fixed versions,
 image and description. Findings are ordered from most to least severe and can
 be narrowed by minimum severity, package or image; the result states how many
@@ -41,9 +43,11 @@ findings matched and how many are shown.`,
 var vulnscanHistoryCmd = &cobra.Command{
 	Use:   "history",
 	Short: "List a stack's vulnerability scans",
-	Long: `List the 25 most recent vulnerability scans of a stack, newest first, with each
-scan's ID, status, timing, services and count of findings by severity. The
-result also states how many scans the stack has in total.`,
+	Long: `List a stack's vulnerability scans, newest first, one page at a time, with
+each scan's ID, status, timing, services, images that could not be scanned and
+count of findings by severity. The result states the page and page size the
+server applied (it allows at most 100 per page) and how many scans the stack
+has in total.`,
 	Args:        cobra.NoArgs,
 	RunE:        runVulnscanHistory,
 	Annotations: mcpMetadata("read"),
@@ -89,22 +93,30 @@ func init() {
 	vulnscanShowCmd.Flags().Int32("limit", 100, "Maximum number of findings to show")
 	vulnscanCompareCmd.Flags().Int32("limit", 100, "Maximum number of new and of fixed findings to show")
 	vulnscanStartCmd.Flags().StringSlice("services", nil, "Services to scan (comma-separated); omit to scan the whole stack")
+	vulnscanHistoryCmd.Flags().Int32("page", 1, "Page of the history to show, starting at 1")
+	vulnscanHistoryCmd.Flags().Int32("page-size", 25, "Scans per page, at most 100")
 }
 
 type vulnscanScan struct {
-	ID             int32      `json:"id"`
-	ServerID       int32      `json:"server_id"`
-	Stack          string     `json:"stack"`
-	Status         string     `json:"status"`
-	Error          string     `json:"error,omitempty"`
-	Services       []string   `json:"services"`
-	StartedAt      time.Time  `json:"started_at"`
-	CompletedAt    *time.Time `json:"completed_at"`
-	TotalImages    int32      `json:"total_images"`
-	ScannedImages  int32      `json:"scanned_images"`
-	FullCoverage   bool       `json:"full_coverage"`
-	ScannerVersion string     `json:"scanner_version,omitempty"`
-	ScannerDBBuilt *time.Time `json:"scanner_db_built"`
+	ID             int32                 `json:"id"`
+	ServerID       int32                 `json:"server_id"`
+	Stack          string                `json:"stack"`
+	Status         string                `json:"status"`
+	Error          string                `json:"error,omitempty"`
+	Services       []string              `json:"services"`
+	StartedAt      time.Time             `json:"started_at"`
+	CompletedAt    *time.Time            `json:"completed_at"`
+	TotalImages    int32                 `json:"total_images"`
+	ScannedImages  int32                 `json:"scanned_images"`
+	FullCoverage   bool                  `json:"full_coverage"`
+	ScannerVersion string                `json:"scanner_version,omitempty"`
+	ScannerDBBuilt *time.Time            `json:"scanner_db_built"`
+	FailedImages   []vulnscanFailedImage `json:"failed_images"`
+}
+
+type vulnscanFailedImage struct {
+	Image string `json:"image"`
+	Error string `json:"error"`
 }
 
 type vulnscanFinding struct {
@@ -150,6 +162,10 @@ func vulnscanScanOf(scan berth.ImageScan) vulnscanScan {
 		ScannerDBBuilt: scan.ScannerDbBuilt.Get(),
 	}
 	result.Error = scan.GetErrorMessage()
+	result.FailedImages = []vulnscanFailedImage{}
+	for _, failure := range scan.FailedImages {
+		result.FailedImages = append(result.FailedImages, vulnscanFailedImage{failure.ImageName, failure.Error})
+	}
 	return result
 }
 
@@ -290,7 +306,7 @@ func runVulnscanShow(cmd *cobra.Command, _ []string) error {
 	}
 	findings := vulnscanFindingsOf(scan.Vulnerabilities)
 	var summary *vulnscanSummary
-	if scan.Status == "completed" {
+	if scan.Status == "completed" || scan.Status == "partial" {
 		counts := vulnscanSummaryOf(findings)
 		summary = &counts
 	}
@@ -316,10 +332,20 @@ func runVulnscanShow(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Fprintf(os.Stdout, "Scan %d (%s), started %s\n", scan.Id, scan.Status, scan.StartedAt.Format(time.RFC3339))
 	if summary == nil {
-		fmt.Fprintf(os.Stdout, "No severity counts: the scan status is %s, not completed\n", scan.Status)
+		fmt.Fprintf(os.Stdout, "No severity counts: the scan status is %s, not completed or partial\n", scan.Status)
 	} else {
 		fmt.Fprintf(os.Stdout, "Critical %d, High %d, Medium %d, Low %d, Negligible %d, Unknown %d, Total %d\n",
 			summary.Critical, summary.High, summary.Medium, summary.Low, summary.Negligible, summary.Unknown, summary.Total)
+	}
+	if len(scan.FailedImages) > 0 {
+		if summary != nil {
+			fmt.Fprintf(os.Stdout, "Counts cover %d of %d images; these could not be scanned:\n", scan.TotalImages-int32(len(scan.FailedImages)), scan.TotalImages)
+		} else {
+			fmt.Fprintln(os.Stdout, "These images could not be scanned:")
+		}
+		for _, failure := range scan.FailedImages {
+			fmt.Fprintf(os.Stdout, "  - %s: %s\n", failure.ImageName, failure.Error)
+		}
 	}
 	fmt.Fprintf(os.Stdout, "Showing %d of %d matching findings\n\n", len(shown), len(matched))
 	if len(shown) == 0 {
@@ -365,6 +391,11 @@ func runVulnscanHistory(cmd *cobra.Command, _ []string) error {
 	if stackName == "" {
 		return fmt.Errorf("stack name must not be empty")
 	}
+	page, _ := cmd.Flags().GetInt32("page")
+	pageSize, _ := cmd.Flags().GetInt32("page-size")
+	if page < 1 || pageSize < 1 {
+		return fmt.Errorf("page and page-size must be at least 1")
+	}
 	format, err := getOutputFormat()
 	if err != nil {
 		return err
@@ -373,7 +404,7 @@ func runVulnscanHistory(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	resp, _, err := c.API.VulnscanAPI.ApiV1ServersServeridStacksStacknameVulnscanHistoryGet(c.Ctx, serverID, stackName).Execute()
+	resp, _, err := c.API.VulnscanAPI.ApiV1ServersServeridStacksStacknameVulnscanHistoryGet(c.Ctx, serverID, stackName).Page(page).PageSize(pageSize).Execute()
 	if err != nil {
 		return fmt.Errorf("failed to list vulnerability scans: %w", err)
 	}
@@ -389,15 +420,19 @@ func runVulnscanHistory(cmd *cobra.Command, _ []string) error {
 		scans = append(scans, entry{vulnscanScanOf(scan.Scan), vulnscanApiSummary(scan.Summary)})
 	}
 	result := struct {
-		Total int64   `json:"total"`
-		Scans []entry `json:"scans"`
-	}{resp.Data.Total, scans}
+		Page     int32   `json:"page"`
+		PageSize int32   `json:"page_size"`
+		Total    int64   `json:"total"`
+		Scans    []entry `json:"scans"`
+	}{resp.Data.Page, resp.Data.PageSize, resp.Data.Total, scans}
 	printer := output.NewWithColour(format, output.ColourSupported(flagNoColour))
 	if format == output.FormatJSON {
 		return printer.Print(os.Stdout, result)
 	}
+	pages := (result.Total + int64(max(result.PageSize, 1)) - 1) / int64(max(result.PageSize, 1))
+	fmt.Fprintf(os.Stdout, "Page %d of %d (%d scans, %d per page)\n", result.Page, pages, result.Total, result.PageSize)
 	if len(scans) == 0 {
-		return printer.PrintEmpty(os.Stdout, "No vulnerability scans found.")
+		return printer.PrintEmpty(os.Stdout, "No vulnerability scans on this page.")
 	}
 	table := &output.TableData{
 		Columns: []output.Column{
