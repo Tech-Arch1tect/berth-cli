@@ -168,14 +168,7 @@ func runBackupsRestore(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Restores stack %s from backup %s taken %s:\n", stackName, backupID, run.StartedAt.Format(time.RFC3339))
 	for _, id := range selected {
 		component := byID[id]
-		target := component.GetSourcePath()
-		if component.GetVolumeName() != "" {
-			target = "volume " + component.GetVolumeName()
-		}
-		if component.GetService() != "" {
-			target += " (service " + component.GetService() + ")"
-		}
-		fmt.Printf("  - %s (%s): overwrites %s\n", id, component.Kind, target)
+		fmt.Printf("  - %s (%s): overwrites %s\n", id, component.Kind, componentTarget(component))
 	}
 	if keepExtra {
 		fmt.Println("Files created after the backup are kept.")
@@ -204,4 +197,15 @@ func runBackupsRestore(cmd *cobra.Command, args []string) error {
 		options = append(options, "--sparse")
 	}
 	return runStackOperation(cmd, serverID, stackName, berth.OperationRequest{Command: "restore-backup", Options: options, Services: []string{}})
+}
+
+func componentTarget(component berth.Component) string {
+	target := component.GetSourcePath()
+	if component.GetVolumeName() != "" {
+		target = "volume " + component.GetVolumeName()
+	}
+	if component.GetService() != "" {
+		target += " (service " + component.GetService() + ")"
+	}
+	return target
 }
