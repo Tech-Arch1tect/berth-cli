@@ -147,9 +147,10 @@ func (e *mcpExecutor) upload(ctx context.Context, command mcpCommand, input map[
 		if shown == "" {
 			shown = localPath
 		}
+		targetName := command.positionals[1].name
 		return e.approvalRequest(mcpUploadInputKey, "Upload this file", fmt.Sprintf(
-			"Upload %s (%d bytes) from this computer to %s, server %v, stack %v, as %v? A file already at that path is replaced.",
-			shown, info.Size(), e.server, input["server-id"], input["stack"], input["path"],
+			"Upload %s (%d bytes) from this computer to %s, server %v, stack %v, as %s %v? Anything already there is replaced.",
+			shown, info.Size(), e.server, input["server-id"], input["stack"], targetName, input[targetName],
 		), current)
 	}
 
