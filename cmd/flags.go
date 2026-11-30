@@ -10,20 +10,20 @@ import (
 
 func addServerIDFlag(cmd *cobra.Command, persistent bool) {
 	if persistent {
-		cmd.PersistentFlags().StringP("server-id", "s", "", "Server ID (required)")
+		cmd.PersistentFlags().StringP("server-id", "s", "", "ID of the Berth server, from the server list (required)")
 		cmd.MarkPersistentFlagRequired("server-id")
 	} else {
-		cmd.Flags().StringP("server-id", "s", "", "Server ID (required)")
+		cmd.Flags().StringP("server-id", "s", "", "ID of the Berth server, from the server list (required)")
 		cmd.MarkFlagRequired("server-id")
 	}
 }
 
 func addStackFlag(cmd *cobra.Command, persistent bool) {
 	if persistent {
-		cmd.PersistentFlags().StringP("stack", "n", "", "Stack name (required)")
+		cmd.PersistentFlags().StringP("stack", "n", "", "Name of the stack on that server (required)")
 		cmd.MarkPersistentFlagRequired("stack")
 	} else {
-		cmd.Flags().StringP("stack", "n", "", "Stack name (required)")
+		cmd.Flags().StringP("stack", "n", "", "Name of the stack on that server (required)")
 		cmd.MarkFlagRequired("stack")
 	}
 }

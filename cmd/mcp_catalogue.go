@@ -366,7 +366,7 @@ func mcpExcludedFlag(flag *pflag.Flag) bool {
 }
 
 func mcpFlagSchema(flag *pflag.Flag) (map[string]any, error) {
-	property := map[string]any{"description": flag.Usage}
+	property := map[string]any{"description": strings.TrimSuffix(flag.Usage, " (required)")}
 	switch flag.Value.Type() {
 	case "string", "duration":
 		property["type"] = "string"

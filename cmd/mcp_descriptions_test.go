@@ -27,11 +27,34 @@ func TestMCPToolDescriptionsAreWrittenForTools(t *testing.T) {
 			if match := mcpCLISyntax.FindString(description); match != "" {
 				t.Errorf("%s argument %s description uses CLI syntax %q: %q", tool.Name, name, match, description)
 			}
+			if strings.Contains(description, "(required)") {
+				t.Errorf("%s argument %s repeats the schema's required marker: %q", tool.Name, name, description)
+			}
 			if name == "no-colour" || (name == "output" && tool.Name != "berth_logs") {
 				t.Errorf("%s exposes the %s argument", tool.Name, name)
 			}
 		}
 	}
+}
+
+func TestMCPRequiredFlagsStayRequired(t *testing.T) {
+	commands, err := collectMCPCommands(rootCmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range commands {
+		if command.tool.Name != "berth_backups_files" {
+			continue
+		}
+		required := strings.Join(command.tool.InputSchema.(map[string]any)["required"].([]string), ",")
+		for _, name := range []string{"server-id", "stack", "component"} {
+			if !strings.Contains(","+required+",", ","+name+",") {
+				t.Errorf("%s is not required: %s", name, required)
+			}
+		}
+		return
+	}
+	t.Fatal("berth_backups_files is missing")
 }
 
 func TestMCPToolsExplainPreviewsAndWhereStacksComeFrom(t *testing.T) {
